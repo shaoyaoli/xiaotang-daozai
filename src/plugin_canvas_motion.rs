@@ -219,8 +219,13 @@ pub(crate) fn draw_live_with_pet(
         };
         state.visible_frame = Some(Arc::clone(&prepared));
         result.timed_out = draw_static(c, id, &prepared, area, theme, &mut pets, image);
-        if !result.timed_out && options.allow_action {
-            draw_sliders(c, &prepared.nodes, area, theme, state.input.slide_value());
+        if !result.timed_out && options.interactive {
+            let active = state.input.slide_value();
+            draw_sliders(c, &prepared.nodes, area, theme, active);
+            if active.is_some() {
+                // 拖动中每帧都重画，不等任何刷新。
+                c.ui.ctx().request_repaint();
+            }
         }
         if !result.timed_out {
             if let Some(tip) = tip {

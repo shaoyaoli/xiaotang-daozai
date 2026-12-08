@@ -288,7 +288,8 @@ impl InputState {
         for region in &regions {
             let Some(action) = region
                 .hit
-                .filter(|hit| input.options.allow_action || !matches!(hit, Hit::Action(_)))
+                // 滑块不受动作是否可提交影响：拖动本身要继续跟手，写入由上层决定收不收。
+                .filter(|hit| input.options.allow_action || region.slide || !matches!(hit, Hit::Action(_)))
             else {
                 continue;
             };
@@ -297,7 +298,13 @@ impl InputState {
                 continue;
             }
             let details = region.hover.filter(|hover| !hover.details.is_empty());
-            let id = input.id.with((input.options.revision, region.key));
+            // 滑块的交互 id 不带 revision：写入回来时画面会换一版，
+// 带 revision 的话拖动状态每写一次就断一次，手感就是一卡一卡。
+            let id = if region.slide {
+                c.ui.make_persistent_id(("canvas-slide", input.id, region.key.value()))
+            } else {
+                input.id.with((input.options.revision, region.key))
+            };
             let sense = if region.slide {
                 egui::Sense::click_and_drag()
             } else {
