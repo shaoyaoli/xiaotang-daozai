@@ -55,9 +55,10 @@ pub(super) fn rate_limit(plugin: &str, now: Instant) -> io::Result<()> {
     rate_limit_with(plugin, now, 10)
 }
 
-/// 本机回环动作只在 127.0.0.1 上绕一圈，放宽到每分钟 600 次，拖动滑块和连续点击不会被挡。
+/// 本机回环动作只在 127.0.0.1 上绕一圈，放宽到每分钟 2400 次；拖滑块约每秒 30 次，
+/// 连续拖两分钟也够用。
 pub(super) fn rate_limit_loopback(plugin: &str, now: Instant) -> io::Result<()> {
-    rate_limit_with(plugin, now, 600)
+    rate_limit_with(plugin, now, 2400)
 }
 
 fn rate_limit_with(plugin: &str, now: Instant, limit: usize) -> io::Result<()> {

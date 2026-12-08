@@ -12,7 +12,7 @@ use eframe::egui;
 use std::collections::{BTreeSet, VecDeque};
 use url::{Host, Url};
 
-const MAX_QUEUED_STATUS_ACTIONS: usize = 12;
+const MAX_QUEUED_STATUS_ACTIONS: usize = 64;
 
 // 表单仍以普通对象的方式传给脚本。只记录本次读取的字段，用来区分保存与无关操作。
 pub(super) const ACTION_WITH_FORM_READS: &str = r#"(() => {

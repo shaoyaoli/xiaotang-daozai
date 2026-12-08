@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 pub(super) type NodeKey = egui::Id;
 
 /// 拖动滑块时，比例变化超过这个步长才继续发动作。
-const SLIDE_STEP: f32 = 0.02;
+const SLIDE_STEP: f32 = 0.002;
 /// 拖动滑块时两次动作之间的最短间隔。
-const SLIDE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(140);
+const SLIDE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(33);
 
 pub(super) fn key(parent: NodeKey, index: usize, node: &Node) -> NodeKey {
     node.id.as_ref().map_or_else(

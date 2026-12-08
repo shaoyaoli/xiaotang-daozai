@@ -5,7 +5,7 @@ var SOURCES = [
     ["rain", "雨"],
     ["stream", "溪流"],
     ["wind", "风"],
-    ["wave", "海浪"],
+    ["waves", "海浪"],
     ["fire", "炉火"],
     ["brown", "布朗噪声"]
 ];
@@ -50,8 +50,17 @@ function masterOf(st) {
     return m;
 }
 
+function entryOf(st, id) {
+    if (!st || !st.sources) return null;
+    if (st.sources[id]) return st.sources[id];
+    // 兼容旧状态里的单数写法：海浪在服务端叫 waves，早期写成 wave。
+    var alt = id === "waves" ? "wave" : (id === "wave" ? "waves" : null);
+    return alt ? st.sources[alt] || null : null;
+}
+
 function sourceOn(st, id) {
-    return !!(st && st.sources && st.sources[id] && st.sources[id].on);
+    var entry = entryOf(st, id);
+    return !!(entry && entry.on);
 }
 
 function copyState(st) {
@@ -177,7 +186,7 @@ function action(input) {
     if (id.slice(0, at === -1 ? id.length : at) === "master" && at > 0) {
         var v = parseFloat(id.slice(at + 1));
         if (!(v >= 0 && v <= 1)) return { canvas: buildCanvas(st), storage: { state: st } };
-        v = Math.round(v * 100) / 100;
+        v = Math.round(v * 1000) / 1000;
         var next = copyState(st) || { master: v, playing: true, sources: {} };
         next.master = v;
         return {
@@ -194,6 +203,7 @@ function action(input) {
         var after = copyState(st) || { master: 0.8, playing: true, sources: {} };
         if (!after.sources[sid]) after.sources[sid] = { on: on, gain: 0.75 };
         after.sources[sid].on = on;
+        if (sid === "waves" && after.sources.wave) delete after.sources.wave;
         return {
             status: summaryText(after),
             canvas: buildCanvas(after),
