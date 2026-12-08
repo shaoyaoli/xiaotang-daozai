@@ -20,45 +20,21 @@ impl App {
         let width = PW - left * 2.0;
         let top = 12.0;
         let height = PROXY_H - top - 8.0;
+        let enabled = snapshot.running;
+        let on = snapshot.sysproxy;
 
         let area = c.hit(left, top, width, height, "proxy-sysproxy-card");
-        let (hover, pressed) = c.hover_t(&area);
-        let enabled = snapshot.running;
+        let (_hover, pressed) = c.hover_t(&area);
 
-        let subtitle = if snapshot.running {
-            let version = if snapshot.version.is_empty() { String::new() } else { format!(" · {}", snapshot.version) };
-            format!("Clash Verge{version} · {}", snapshot.address)
-        } else {
-            crate::tr!("Clash Verge 未运行", "Clash Verge is not running").to_string()
-        };
+        // 只留左上角标题，其余说明文字全部去掉。
         let title = crate::tr!("系统代理", "System proxy");
-        let title_color = if enabled { theme::WHITE } else { MUTED };
-        c.centered_text(left + 2.0, top + 22.0, title, 15.0, W::Bold, title_color, H::Left);
-        c.centered_text(left + 2.0, top + 45.0, &c.fit(&subtitle, 10.0, W::Regular, width - 120.0), 10.0, W::Regular, FAINT, H::Left);
-
-        let on = snapshot.sysproxy;
-        let (state_text, state_color) = if !enabled {
-            (crate::tr!("不可用", "Unavailable"), FAINT)
-        } else if on {
-            (crate::tr!("已开启", "On"), theme::GREEN)
-        } else {
-            (crate::tr!("已关闭", "Off"), MUTED)
-        };
-        let hint = if !enabled {
-            crate::tr!("启动 Clash Verge 后可用", "Start Clash Verge to enable")
-        } else if on {
-            crate::tr!("所有程序经本地端口转发", "Traffic goes through the local port")
-        } else {
-            crate::tr!("点击开关启用", "Tap the switch to enable")
-        };
-        c.centered_text(left + 2.0, top + height - 16.0, state_text, 10.5, W::Semibold, state_color, H::Left);
-        c.centered_text(left + width - 2.0, top + height - 16.0, hint, 9.5, W::Regular, FAINT, H::Right);
+        c.centered_text(left + 2.0, top + 22.0, title, 15.0, W::Bold, if enabled { theme::WHITE } else { MUTED }, H::Left);
 
         // 开关：轨道 + 白色滑块，打开为绿色，切换时滑块带一点缓动。
         let track_w = 54.0;
         let track_h = 30.0;
         let track_x = left + width - track_w - 2.0;
-        let track_y = top + height / 2.0 - track_h / 2.0;
+        let track_y = top + 22.0 - track_h / 2.0;
         let shown = on && enabled;
         let progress = c.ui.ctx().animate_bool_with_time(egui::Id::new("proxy-sysproxy-knob"), shown, 0.16);
         let green = Color32::from_rgb(52, 199, 107);

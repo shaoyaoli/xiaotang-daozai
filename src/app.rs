@@ -47,7 +47,7 @@ pub const PROXY_PAGE: usize = 11;
 pub(crate) const WEATHER_H: f32 = 232.0;
 pub(crate) const CALENDAR_H: f32 = 216.0;
 /// 代理页：一个系统代理开关。
-pub(crate) const PROXY_H: f32 = 128.0;
+pub(crate) const PROXY_H: f32 = 68.0;
 pub const BAR_W: f32 = 163.0; // 收起药丸宽
 pub const BAR_H: f32 = 30.0; // 收起药丸高
 pub(crate) const HUD_W: f32 = 260.0;
@@ -5355,6 +5355,7 @@ impl App {
         }
     }
 }
+
 
 
 
