@@ -36,6 +36,15 @@ pub(super) struct InputState {
     hover: BTreeMap<u64, HoverTrack>,
     /// 滑块上次发出的比例与时刻，用来限制拖动时的动作频率。
     slides: BTreeMap<u64, (f32, std::time::Instant)>,
+    /// 正在被按住的滑块：宿主按这个值实时画滑块头，不用等写入回来。
+    pub(super) active_slide: Option<f32>,
+}
+
+impl InputState {
+    /// 正在拖动的滑块比例；没在拖时返回 None，交给画面里的 value。
+    pub(super) fn slide_value(&self) -> Option<f32> {
+        self.active_slide
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -227,6 +236,9 @@ impl InputState {
         if !input.options.interactive {
             return None;
         }
+        if !input.c.ui.input(|state| state.pointer.any_down()) {
+            self.active_slide = None;
+        }
         let c = input.c;
         let ctx = c.ui.ctx();
         let pointer = ctx.input(|state| state.pointer.hover_pos());
@@ -309,6 +321,13 @@ impl InputState {
                     if (pressed || response.clicked() || response.drag_stopped()) && pointer.is_some() {
                         if let Some(p) = pointer {
                             let t = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                            // 拖动中把指针位置记下来，宿主据此实时画滑块头。
+                            if pressed {
+                                self.active_slide = Some(t);
+                            }
+                            if response.drag_stopped() {
+                                self.active_slide = None;
+                            }
                             let now = std::time::Instant::now();
                             let changed = self.slides.get(&region.key.value()).is_none_or(
                                 |(last, at)| {

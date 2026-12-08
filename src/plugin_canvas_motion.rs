@@ -18,7 +18,7 @@ use crate::{
     pet_expressions::ExpressionSheets,
     plugin_canvas::{
         live::{Burst, Hit, LoopKind},
-        Align, Canvas, Color, Fit, Kind, Node, Num, Paint, Style,
+        Align, Canvas, Color, Fit, Kind, Node, Num, Paint, Style, Token,
     },
 };
 use chrono::{DateTime, Utc};
@@ -74,6 +74,43 @@ struct Roll {
     before: String,
     text: String,
     at: f64,
+}
+
+/// 宿主自己画滑块：轨道、已选进度和滑块头，拖动时用指针位置，不等写入回执。
+fn draw_sliders(
+    c: &Card<'_>,
+    nodes: &[Node],
+    area: Rect,
+    theme: CanvasTheme,
+    active: Option<f32>,
+) {
+    for node in nodes {
+        if !node.slide {
+            continue;
+        }
+        let Kind::Rect { rect, .. } = &node.kind else { continue };
+        let value = active
+            .or_else(|| node.value.as_ref().map(|v| v.initial()))
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+        let x = area.min.x + rect[0].initial() * c.s;
+        let y = area.min.y + rect[1].initial() * c.s;
+        let w = rect[2].initial() * c.s;
+        let h = rect[3].initial() * c.s;
+        let bar = (8.0 * c.s).min(h);
+        let cy = y + h / 2.0;
+        let top = cy - bar / 2.0;
+        let track = theme.token(&Token::Track);
+        let accent = theme.token(&Token::Accent);
+        let knob = theme.token(&Token::Text);
+        c.fill(x, top, w, bar, bar / 2.0, track);
+        if value > 0.0 {
+            c.fill(x, top, (w * value).max(bar), bar, bar / 2.0, accent);
+        }
+        let head = 7.0 * c.s;
+        let kx = (x + w * value).clamp(x + head, x + w - head);
+        c.circle(kx, cy, head, knob);
+    }
 }
 
 pub(crate) fn draw_live(
@@ -182,6 +219,9 @@ pub(crate) fn draw_live_with_pet(
         };
         state.visible_frame = Some(Arc::clone(&prepared));
         result.timed_out = draw_static(c, id, &prepared, area, theme, &mut pets, image);
+        if !result.timed_out && options.allow_action {
+            draw_sliders(c, &prepared.nodes, area, theme, state.input.slide_value());
+        }
         if !result.timed_out {
             if let Some(tip) = tip {
                 tip.draw(&input);
@@ -642,6 +682,7 @@ pub(super) fn group(
         burst: None,
         hit: None,
         slide: false,
+        value: None,
         hover: None,
         scroll: None,
         tips: Vec::new(),

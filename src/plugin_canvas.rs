@@ -331,6 +331,8 @@ pub(crate) struct Node {
     pub hit: Option<Hit>,
     /// 滑块：按住拖动时按指针横坐标算出 0 到 1 的比例，附在动作 id 后（`id@0.42`）。
     pub slide: bool,
+    /// 滑块当前值（0 到 1），由宿主画轨道和滑块头，拖动时跟手。
+    pub value: Option<Num>,
     pub hover: Option<Hover>,
     pub scroll: Option<Scroll>,
     pub tips: Vec<Tip>,
@@ -436,6 +438,7 @@ struct RawNode {
     hit: Option<Hit>,
     #[serde(default)]
     slide: bool,
+    value: Option<Num>,
     hover: Option<Hover>,
     scroll: Option<Scroll>,
     #[serde(default)]
@@ -686,6 +689,7 @@ impl Budget<'_> {
             burst: raw.burst,
             hit: raw.hit,
             slide: raw.slide,
+            value: raw.value,
             hover: raw.hover,
             scroll: raw.scroll,
             tips: raw.tips,
@@ -898,6 +902,12 @@ impl Budget<'_> {
         }
         if raw.slide && !matches!(raw.hit.as_ref(), Some(Hit::Action(_))) {
             return Err("画布滑块需要动作点击区域".into());
+        }
+        if raw.value.is_some() && !raw.slide {
+            return Err("画布 value 只用于滑块".into());
+        }
+        if raw.value.as_ref().is_some_and(|v| !(0.0..=1.0).contains(&v.initial())) {
+            return Err("画布滑块 value 须为 0 到 1".into());
         }
         if let Some(hover) = &raw.hover {
             if let Some(opacity) = &hover.opacity {

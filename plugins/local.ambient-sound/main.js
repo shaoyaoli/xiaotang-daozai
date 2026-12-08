@@ -113,27 +113,14 @@ function buildCanvas(st) {
         });
     }
 
-    // 轨道
-    nodes.push({ rect: [0, BAR_TOP, WIDTH, BAR_H], r: 4, fill: "$track" });
-    if (master > 0) {
-        nodes.push({
-            rect: [0, BAR_TOP, Math.max(BAR_H, WIDTH * master), BAR_H],
-            r: 4,
-            fill: "$accent"
-        });
-    }
-    // 滑块头
-    nodes.push({
-        circle: [Math.min(WIDTH - 8, Math.max(8, WIDTH * master)), BAR_Y, 7],
-        fill: "$text"
-    });
-    // 整条轨道是拖动区：按住拖动会按指针位置发出 master@0.42 这样的动作。
+    // 整条音量条：轨道、进度和滑块头由宿主自己画（拖动时跟手），这里只给位置、当前值和动作。
     nodes.push({
         rect: [0, BASE_Y + PAD_TOP, WIDTH, SLIDER_H],
         r: 0,
-        fill: "$track",
+        fill: "$bg",
         opacity: 0.01,
         slide: true,
+        value: master,
         hit: { action: "master" }
     });
 
