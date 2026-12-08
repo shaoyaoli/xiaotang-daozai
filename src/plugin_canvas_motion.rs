@@ -77,10 +77,10 @@ struct Roll {
 }
 
 /// 宿主自己画滑块：轨道、已选进度和滑块头，拖动时用指针位置，不等写入回执。
+/// 坐标是画布坐标——Card 自己会按缩放和原点换算，这里不能再乘缩放。
 fn draw_sliders(
     c: &Card<'_>,
     nodes: &[Node],
-    area: Rect,
     theme: CanvasTheme,
     active: Option<f32>,
 ) {
@@ -93,11 +93,11 @@ fn draw_sliders(
             .or_else(|| node.value.as_ref().map(|v| v.initial()))
             .unwrap_or(0.0)
             .clamp(0.0, 1.0);
-        let x = area.min.x + rect[0].initial() * c.s;
-        let y = area.min.y + rect[1].initial() * c.s;
-        let w = rect[2].initial() * c.s;
-        let h = rect[3].initial() * c.s;
-        let bar = (8.0 * c.s).min(h);
+        let x = rect[0].initial();
+        let y = rect[1].initial();
+        let w = rect[2].initial();
+        let h = rect[3].initial();
+        let bar = 8.0_f32.min(h);
         let cy = y + h / 2.0;
         let top = cy - bar / 2.0;
         let track = theme.token(&Token::Track);
@@ -107,7 +107,7 @@ fn draw_sliders(
         if value > 0.0 {
             c.fill(x, top, (w * value).max(bar), bar, bar / 2.0, accent);
         }
-        let head = 7.0 * c.s;
+        let head = 7.0_f32;
         let kx = (x + w * value).clamp(x + head, x + w - head);
         c.circle(kx, cy, head, knob);
     }
@@ -221,7 +221,7 @@ pub(crate) fn draw_live_with_pet(
         result.timed_out = draw_static(c, id, &prepared, area, theme, &mut pets, image);
         if !result.timed_out && options.interactive {
             let active = state.input.slide_value();
-            draw_sliders(c, &prepared.nodes, area, theme, active);
+            draw_sliders(c, &prepared.nodes, theme, active);
             if active.is_some() {
                 // 拖动中每帧都重画，不等任何刷新。
                 c.ui.ctx().request_repaint();
