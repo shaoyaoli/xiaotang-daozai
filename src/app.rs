@@ -44,6 +44,7 @@ pub const WEATHER_PAGE: usize = 8;
 pub const PERFORMANCE_PAGE: usize = 9;
 pub const BLUETOOTH_PAGE: usize = 10;
 pub const PROXY_PAGE: usize = 11;
+pub const TRANSLATE_PAGE: usize = 12;
 pub(crate) const WEATHER_H: f32 = 232.0;
 pub(crate) const CALENDAR_H: f32 = 216.0;
 /// 代理页：一个系统代理开关。
@@ -90,13 +91,13 @@ fn pill_shadow(painter:&egui::Painter,rect:Rect,radius:f32,strength:f32){
         painter.rect_filled(r,radius+grow*0.8,Color32::from_black_alpha((255.0*a*strength) as u8));
     }
 }
-pub(crate) const PAGE_NAMES: [&str; 12] = ["音乐", "专注", "健康", "置物架", "待办", "邮箱", "AI 额度", "日程", "天气", "系统性能", "无线设备", "代理"];
-const PAGE_NAMES_ENGLISH: [&str; PAGE_NAMES.len()] = ["Music", "Focus", "Health", "Shelf", "Tasks", "Mail", "AI Usage", "Calendar", "Weather", "Performance", "Wireless", "Proxy"];
+pub(crate) const PAGE_NAMES: [&str; 13] = ["音乐", "专注", "健康", "置物架", "待办", "邮箱", "AI 额度", "日程", "天气", "系统性能", "无线设备", "代理", "翻译"];
+const PAGE_NAMES_ENGLISH: [&str; PAGE_NAMES.len()] = ["Music", "Focus", "Health", "Shelf", "Tasks", "Mail", "AI Usage", "Calendar", "Weather", "Performance", "Wireless", "Proxy", "Translate"];
 pub(crate) const PAGE_SHORTCUT_KEYS: [&str; PAGE_NAMES.len()] = [
     "music", "focus", "health", "shelf", "tasks", "mail", "quota", "calendar", "weather",
-    "performance", "wireless", "proxy",
+    "performance", "wireless", "proxy", "translate",
 ];
-pub(crate) const PAGE_SETTINGS_TABS: [usize; 12] = [1,2,3,5,4,7,11,8,12,15,crate::extras::SETTINGS_TAB_WIRELESS,crate::extras::SETTINGS_TAB_PROXY];
+pub(crate) const PAGE_SETTINGS_TABS: [usize; 13] = [1,2,3,5,4,7,11,8,12,15,crate::extras::SETTINGS_TAB_WIRELESS,crate::extras::SETTINGS_TAB_PROXY,crate::extras::SETTINGS_TAB_TRANSLATE];
 
 // ---------- 动效参数 ----------
 /// 悬停意图缓冲：光标停留这么久才真正展开（期间药丸轻微胀大作为反馈），防误触。
@@ -1109,6 +1110,8 @@ pub struct App {
     pub(crate) proxy_page: usize,
     /// 点击后先按目标状态显示，等代理线程回读确认（最多 3 秒）。
     pub(crate) proxy_pending: Option<(bool, std::time::Instant)>,
+    /// 翻译：DeepSeek 流式。
+    pub(crate) translate: crate::translate::Translate,
     pub(crate) resident_power: (Option<u8>,bool),
 }
 
@@ -1311,7 +1314,7 @@ impl App {
             weather_source,
             updates,
             supporters: crate::supporters::State::new(model::config_dir().join("supporters")),
-            performance: Default::default(), resident: Default::default(), proxy: crate::proxy::Proxy::shared(), proxy_page: 0, proxy_pending: None, resident_power:(None,false),
+            performance: Default::default(), resident: Default::default(), proxy: crate::proxy::Proxy::shared(), proxy_page: 0, proxy_pending: None, translate: crate::translate::Translate::shared(), resident_power:(None,false),
         }
     }
 
@@ -2549,7 +2552,7 @@ impl App {
             }
             if self.page==TODO_PAGE && self.plugins.has_card(){return PH+46.0;}
         }
-        if self.page==PERFORMANCE_PAGE {crate::performance_ui::PAGE_H}else if self.page==BLUETOOTH_PAGE {194.0}else if self.page==CALENDAR_PAGE {CALENDAR_H}else if self.page==WEATHER_PAGE {WEATHER_H}else if self.page==PROXY_PAGE {PROXY_H}else if self.page==6{176.0}else if self.page==5&&self.mail.open_uid.is_some(){236.0}else{PH}
+        if self.page==PERFORMANCE_PAGE {crate::performance_ui::PAGE_H}else if self.page==BLUETOOTH_PAGE {194.0}else if self.page==CALENDAR_PAGE {CALENDAR_H}else if self.page==WEATHER_PAGE {WEATHER_H}else if self.page==PROXY_PAGE {PROXY_H}else if self.page==TRANSLATE_PAGE {crate::translate_ui::PAGE_H}else if self.page==6{176.0}else if self.page==5&&self.mail.open_uid.is_some(){236.0}else{PH}
     }
 
     // ---------------------------------------------------------------
@@ -4669,6 +4672,7 @@ impl App {
             BLUETOOTH_PAGE if self.wireless_focus.is_some() && self.wireless_devices.len()>1 => return,
             BLUETOOTH_PAGE => (crate::tr!("无线", "Wireless "), crate::tr!("设备", "Devices"), theme::CYAN),
             PROXY_PAGE => (crate::tr!("系统代理", "System proxy"), "", theme::WHITE),
+            TRANSLATE_PAGE => (crate::tr!("翻译", "Translate"), "", theme::CYAN),
             _ => (crate::tr!("岛仔", "Daozai "), crate::tr!("设置", "Settings"), theme::WHITE),
         };
         let wa = c.text(15.0, base, a, size::TITLE, W::Bold, theme::WHITE, H::Left);
@@ -4918,6 +4922,7 @@ impl App {
             8 => self.page_weather(c,&actions,env,cmds),
             BLUETOOTH_PAGE => self.page_wireless(c,env),
             PROXY_PAGE => self.page_proxy(c,cmds),
+            TRANSLATE_PAGE => self.page_translate(c,cmds),
             CALENDAR_PAGE => self.page_calendar(c,header,env),
             _ => self.page_settings(c),
         }
@@ -5358,6 +5363,8 @@ impl App {
         }
     }
 }
+
+
 
 
 

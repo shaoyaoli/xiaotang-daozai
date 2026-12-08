@@ -1602,7 +1602,7 @@ fn paint_wireless_settings_icon(ui:&egui::Ui,rect:egui::Rect,icon:egui::ImageSou
 /// 设置分页对应的功能模块（页面序号）；通用、外观、位置、消息提醒、关于、页面管理不属于任何模块。
 pub(crate) fn settings_tab_module(tab:usize)->Option<usize>{
     use crate::app::*;
-    match tab {1=>Some(MUSIC_PAGE),2=>Some(FOCUS_PAGE),3=>Some(WATER_PAGE),4=>Some(TODO_PAGE),5=>Some(SHELF_PAGE),7=>Some(MAIL_PAGE),8=>Some(CALENDAR_PAGE),11=>Some(QUOTA_PAGE),12=>Some(WEATHER_PAGE),15=>Some(PERFORMANCE_PAGE),SETTINGS_TAB_WIRELESS=>Some(BLUETOOTH_PAGE),SETTINGS_TAB_PROXY=>Some(PROXY_PAGE),_=>None}
+    match tab {1=>Some(MUSIC_PAGE),2=>Some(FOCUS_PAGE),3=>Some(WATER_PAGE),4=>Some(TODO_PAGE),5=>Some(SHELF_PAGE),7=>Some(MAIL_PAGE),8=>Some(CALENDAR_PAGE),11=>Some(QUOTA_PAGE),12=>Some(WEATHER_PAGE),15=>Some(PERFORMANCE_PAGE),SETTINGS_TAB_WIRELESS=>Some(BLUETOOTH_PAGE),SETTINGS_TAB_PROXY=>Some(PROXY_PAGE),SETTINGS_TAB_TRANSLATE=>Some(TRANSLATE_PAGE),_=>None}
 }
 
 pub(crate) fn settings_label(ui:&mut egui::Ui,text:&str){
@@ -1922,6 +1922,7 @@ pub(crate) const SETTINGS_TAB_POSITION: usize = 14;
 pub(crate) const SETTINGS_TAB_PAGES: usize = 10;
 pub(crate) const SETTINGS_TAB_WIRELESS: usize = 16;
 pub(crate) const SETTINGS_TAB_PROXY: usize = 19;
+pub(crate) const SETTINGS_TAB_TRANSLATE: usize = 20;
 #[cfg_attr(not(feature="sdk-js"),allow(dead_code))]
 pub(crate) const SETTINGS_TAB_PLUGINS: usize = 17;
 #[cfg(feature="sdk-js")]
@@ -1929,7 +1930,7 @@ pub(crate) const SETTINGS_TAB_PLUGIN_DETAIL: usize = 18;
 /// 侧栏：一项就是一页，不再有页内子标签。专注与健康（2、3）、待办与置物（4、5）各合成一页；
 /// 插件和关于固定在左下角，上方一条细线和功能页分开。
 /// 第四列是这一项之前的分组标题。
-fn settings_groups()->[(&'static str,usize,usize,&'static str);16 + cfg!(feature="sdk-js") as usize] {
+fn settings_groups()->[(&'static str,usize,usize,&'static str);17 + cfg!(feature="sdk-js") as usize] {
     [
         (crate::tr!("通用", "General"),0,0,crate::tr!("岛仔", "Daozai")),
         (crate::tr!("外观", "Appearance"),SETTINGS_TAB_APPEARANCE,SETTINGS_TAB_APPEARANCE,""),
@@ -1945,6 +1946,7 @@ fn settings_groups()->[(&'static str,usize,usize,&'static str);16 + cfg!(feature
         (crate::tr!("天气", "Weather"),12,12,""),
         (crate::tr!("系统性能", "Performance"),15,15,""),
         (crate::tr!("代理", "Proxy"),SETTINGS_TAB_PROXY,SETTINGS_TAB_PROXY,""),
+        (crate::tr!("翻译", "Translate"),SETTINGS_TAB_TRANSLATE,SETTINGS_TAB_TRANSLATE,""),
         (crate::tr!("无线设备", "Wireless Devices"),SETTINGS_TAB_WIRELESS,SETTINGS_TAB_WIRELESS,""),
         #[cfg(feature="sdk-js")]
         (crate::tr!("插件", "Plugins"),SETTINGS_TAB_PLUGINS,SETTINGS_TAB_PLUGINS,""),
@@ -2067,6 +2069,7 @@ impl App {
         let icon = match start {
             SETTINGS_TAB_WIRELESS=>egui::include_image!("../assets/device-icons/bluetooth-linear.svg"),
             SETTINGS_TAB_PROXY=>egui::include_image!("../assets/settings-icons/system/performance.svg"),
+            SETTINGS_TAB_TRANSLATE=>egui::include_image!("../assets/settings-icons/system/general.svg"),
             0=>egui::include_image!("../assets/settings-icons/system/general.svg"),
             11=>egui::include_image!("../assets/settings-icons/system/quota.svg"),
             10=>egui::include_image!("../assets/settings-icons/system/pages.svg"),
@@ -2400,6 +2403,10 @@ impl App {
                                     on,&mut self.settings.proxy_resident);
                             });
                         });
+                    }
+                    SETTINGS_TAB_TRANSLATE=>{
+                        let on=self.settings_feature_header(ui,crate::app::TRANSLATE_PAGE,crate::tr!("粘贴即译，DeepSeek 流式出字", "Paste and translate with DeepSeek streaming"),|_,_|{});
+                        self.translate_settings(ui,on);
                     }
                     SETTINGS_TAB_WIRELESS=>{
                         let on=self.settings_feature_header(ui,crate::app::BLUETOOTH_PAGE,crate::tr!("查看蓝牙电量和 2.4G 接收器状态", "Bluetooth battery levels and 2.4 GHz receiver status"),|_,_|{});
@@ -3513,4 +3520,5 @@ fn support_codes_are_cropped_small_and_released_when_hidden(){
     let _=ctx.run(Default::default(),|_|{});
     assert_eq!(ctx.tex_manager().read().allocated().filter(|(_,meta)|meta.name=="qr").count(),0,"收起后应释放收款码贴图");
 }
+
 
