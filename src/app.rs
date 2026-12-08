@@ -4921,11 +4921,30 @@ impl App {
     }
 
     /// 拖动中实时换序：拖动页插到落点位置，只改内存，松手才存盘。
+    /// 内置页和插件页混在一起排，重排后按可见顺序重算槽位，隐藏的内置页接在最后。
     fn move_page_slot_live(&mut self, from: usize, to: usize) {
-        if from >= PAGE_NAMES.len() || to >= PAGE_NAMES.len() || from == to { return; }
-        let order = &mut self.settings.page_order;
-        let (Some(a), Some(b)) = (order.iter().position(|&page|page==from), order.iter().position(|&page|page==to)) else { return; };
-        if a < b { order[a..=b].rotate_left(1); } else { order[b..=a].rotate_right(1); }
+        if from == to { return; }
+        let visible: Vec<usize> = self.navigation_pages().collect();
+        let (Some(a), Some(b)) = (visible.iter().position(|&page|page==from), visible.iter().position(|&page|page==to)) else { return; };
+        let mut order = visible;
+        let page = order.remove(a);
+        order.insert(if a < b { b - 1 } else { b }, page);
+        let mut builtin: Vec<usize> = order.iter().copied().filter(|&page|page < PAGE_NAMES.len()).collect();
+        for page in self.settings.page_order {
+            if !builtin.contains(&page) { builtin.push(page); }
+        }
+        for (slot, page) in self.settings.page_order.iter_mut().zip(builtin) { *slot = page; }
+        // 插件页插在它前面那几个内置页之后，`ordered_pages` 就是这么还原的。
+        let mut plugins = Vec::new();
+        let mut seen = 0;
+        for page in &order {
+            if *page < PAGE_NAMES.len() {
+                seen += 1;
+            } else if let Some((id, _)) = self.status_pages.get(page - PAGE_NAMES.len()) {
+                plugins.push((id.clone(), seen));
+            }
+        }
+        self.settings.plugin_page_order = plugins;
     }
 
     /// 当前页图标该用的颜色：皮肤给了就用皮肤的，没给的页面用自带配色（插件页按 id 取稳定色相）。
