@@ -1,0 +1,34 @@
+{
+  "id": "local.ambient-sound",
+  "name": "环境音",
+  "titleAccent": "音",
+  "navigationIcon": {
+    "path": "M4 13H7L10 7V17L13 11H17L20 13",
+    "background": "#5E7A6B"
+  },
+  "author": "31412",
+  "version": "1.0.0",
+  "api": 1,
+  "runtime": "js",
+  "entry": "main.js",
+  "cover": "cover.png",
+  "owner": "status",
+  "capabilities": ["status.page", "status.canvas", "action", "timer", "storage"],
+  "refreshSeconds": 15,
+  "dataVersion": 1,
+  "permissions": {
+    "source.read": "loopback",
+    "source.write": "loopback"
+  },
+  "loopbackDefaultUrl": "http://127.0.0.1:48765/state",
+  "writeSources": [
+    { "key": "set", "path": "/set" },
+    { "key": "master", "path": "/master" },
+    { "key": "play", "path": "/play" }
+  ],
+  "statusLayout": {
+    "components": [{ "type": "canvas" }],
+    "style": { "accent": "#6E8B7A", "density": "compact", "surface": "plain" }
+  },
+  "settings": []
+}
