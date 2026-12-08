@@ -2943,6 +2943,15 @@ impl LocalPlugins {
             .filter_map(|(id, name, plugin_on, page_on)| (plugin_on && page_on).then_some((id, name)))
     }
 
+    /// 启动时留一份状态页清单，方便排查页面为什么没出现。
+    pub(crate) fn debug_status_pages(&self) -> String {
+        let pages: Vec<String> = self
+            .status_page_preferences()
+            .map(|(id, name, plugin_on, page_on)| format!("{id}|{name}|plugin={plugin_on}|page={page_on}"))
+            .collect();
+        format!("records={} pages=[{}]", self.records.len(), pages.join("; "))
+    }
+
     pub(crate) fn status_layout(&self, id: &str) -> Option<&StatusLayout> {
         self.records
             .get(id)?

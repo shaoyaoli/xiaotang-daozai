@@ -1138,6 +1138,21 @@ impl App {
         let plugins = crate::sdk_spike::local::LocalPlugins::open(model::config_dir().join("local-plugins"));
         #[cfg(feature="sdk-js")]
         let status_pages: Vec<_> = plugins.status_pages().map(|(id, name)| (id.to_owned(), name.to_owned())).collect();
+        #[cfg(feature="sdk-js")]
+        {
+            // 启动时记一条状态页清单，排查“插件页没出现”时直接看这个文件。
+            use std::io::Write;
+            let line = format!("{} {}\n",
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+                plugins.debug_status_pages());
+            if let Ok(base) = std::env::var("APPDATA") {
+                let dir = std::path::Path::new(&base).join("Daozai").join("diagnostics");
+                let _ = std::fs::create_dir_all(&dir);
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("plugins.log")) {
+                    let _ = file.write_all(line.as_bytes());
+                }
+            }
+        }
         #[cfg(not(feature="sdk-js"))]
         let status_pages = [];
         let initial_page = Self::visible_navigation_pages(&settings, &status_pages).next().unwrap_or(MUSIC_PAGE);
