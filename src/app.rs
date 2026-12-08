@@ -1969,6 +1969,8 @@ impl App {
     pub fn module_on(&self,page:usize)->bool {
         self.settings.visible_pages.get(page).copied().unwrap_or_else(||page-PAGE_NAMES.len()<self.status_page_count())
     }
+    /// 代理徽标是否应显示：代理模块开启且打开了「在岛上显示」。
+    pub fn proxy_pin_active(&self)->bool {self.module_on(PROXY_PAGE) && self.settings.proxy_resident}
     /// 收信线程是否应运行：邮箱模块开启且打开了「新邮件提醒」。
     pub fn mail_active(&self)->bool {self.module_on(MAIL_PAGE) && self.settings.mail_enabled}
     /// 剪贴板监听是否应运行：置物架模块开启且打开了「记录剪贴板」。
@@ -2714,6 +2716,8 @@ impl App {
             }).collect();
             layout.reorder(&order);
         }
+        // 代理徽标固定排在最后，不参与自定义排序。
+        if self.proxy_pin_active() && 20.0<=self.resident_limit()-layout.width-12.0 {layout.append_proxy(20.0);}
         if self.pet_enabled() {
             if let Some(a)=self.notice.as_ref().filter(|_|!self.compact_notices()&&!self.open){layout.x[bar::PET]=Some(22.0-(self.notice_size(a).0+self.pet_space())/2.0);}
             else if self.island_lyrics_active() {layout.x[bar::PET]=Some(60.0-self.lyric_bar_width()/2.0);}
@@ -4347,6 +4351,7 @@ impl App {
             self.draw_quota_bar(&c,local_cx,&layout);
             if let Some(x)=layout.x[bar::PERFORMANCE] {self.performance_bar(&c,local_cx+x);}
             self.draw_wireless_bar(&c,local_cx,&layout);
+            if self.proxy_pin_active() { if let Some(x)=layout.x[bar::PROXY] { crate::proxy_ui::draw_pin(self,&c,local_cx+x); } }
             if let Some(x)=layout.x[bar::WEATHER] { self.draw_pill_weather(&c,local_cx+x,&layout); }
             #[cfg(feature="sdk-js")]
             {

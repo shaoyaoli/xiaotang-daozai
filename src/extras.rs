@@ -2392,6 +2392,13 @@ impl App {
                                     "打开后写入系统代理设置并立即通知系统刷新；关闭即恢复直连。代理软件本身仍在托盘运行。",
                                     "Turning it on writes the system proxy settings and refreshes them immediately; turning it off restores direct access. The proxy app keeps running in the tray.")).size(11.5).color(egui::Color32::from_rgb(150,150,158)));
                             });
+                            settings_label(ui,crate::tr!("岛上常驻", "Always on the Island"));
+                            settings_card(ui,|ui|{
+                                resident_setting_row(ui,crate::tr!("代理状态图标", "Proxy Status Icon"),
+                                    crate::tr!("收起时在小岛上留一个地球图标：绿色表示代理已开，灰色表示已关，点一下进代理页",
+                                        "When collapsed, keep a globe icon on the Island: green means on, grey means off. Click it to open the Proxy page."),
+                                    on,&mut self.settings.proxy_resident);
+                            });
                         });
                     }
                     SETTINGS_TAB_WIRELESS=>{
