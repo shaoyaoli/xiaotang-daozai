@@ -1,41 +1,24 @@
-//! 诊断用：验证岛仔能否连上 Clash Verge 的控制管道并读到/改到状态。
-//! 用法：cargo run --example proxy_probe -- [mode|node <名字>|delay]
+//! 诊断用：确认能读到 Clash Verge 状态，并能切系统代理开关。
+//! 用法：cargo run --example proxy_probe -- [on|off]
 fn main() {
-    let proxy = daozai::proxy::Proxy::start();
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let proxy = daozai::proxy::Proxy::shared();
+    std::thread::sleep(std::time::Duration::from_millis(2600));
     let snapshot = proxy.snapshot();
-    println!("connected = {}", snapshot.connected);
-    println!("error     = {}", snapshot.error);
-    println!("version   = {}", snapshot.version);
-    println!("mode      = {}", snapshot.mode);
-    println!("tun       = {}", snapshot.tun);
-    println!("sysproxy  = {}", snapshot.sysproxy);
-    println!("group     = {}", snapshot.group);
-    println!("node      = {}", snapshot.node);
-    println!("nodes     = {:?}", snapshot.nodes);
-    println!("delay     = {:?}", snapshot.delay);
-    println!("conns     = {}", snapshot.connections);
-    println!("traffic   = ↑{} ↓{}", snapshot.upload, snapshot.download);
+    println!("Clash 在运行 = {}", snapshot.running);
+    println!("版本        = {}", snapshot.version);
+    println!("系统代理    = {}", snapshot.sysproxy);
+    println!("代理地址    = {}", snapshot.address);
+    println!("错误        = {}", snapshot.error);
+    println!("直接读注册表 = {}", daozai::proxy::system_proxy_enabled());
 
-    let argument = std::env::args().nth(1).unwrap_or_default();
-    if argument.is_empty() {
-        return;
-    }
-    let result = match argument.as_str() {
-        "mode" => proxy.act(daozai::proxy::Action::SetMode(
-            std::env::args().nth(2).unwrap_or_else(|| "global".into()),
-        )),
-        "node" => proxy.act(daozai::proxy::Action::SelectNode(
-            std::env::args().nth(2).unwrap_or_default(),
-        )),
-        "delay" => proxy.act(daozai::proxy::Action::TestDelay),
-        other => {
-            println!("未知参数 {other}");
-            return;
+    match std::env::args().nth(1).as_deref() {
+        Some("on") | Some("off") => {
+            let target = std::env::args().nth(1).as_deref() == Some("on");
+            let result = proxy.set_sysproxy(target);
+            println!("切换为 {target} 的结果 = {result:?}");
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            println!("之后再读 = {}", proxy.snapshot().sysproxy);
         }
-    };
-    println!("动作结果 = {result:?}");
-    std::thread::sleep(std::time::Duration::from_millis(1200));
-    let after = proxy.snapshot();
-    println!("之后：mode={} node={} delay={:?}", after.mode, after.node, after.delay);
+        _ => {}
+    }
 }

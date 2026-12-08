@@ -1,9 +1,8 @@
-//! Clash Verge / mihomo 代理状态与控制。
+//! 系统代理开关：读 Clash Verge 的状态，开/关 Windows 系统代理。
 //!
-//! 传输与 Wisland 一致：优先 HTTP external-controller；它通常只在 Clash Verge 里作为
-//! 可选项存在（本机默认没开），实际可用的是命名管道 `\\.\pipe\verge-mihomo-*`，
-//! 在管道上手写 HTTP/1.1 请求。所有请求都带 `Authorization: Bearer <secret>`，
-//! secret 从 Clash Verge 生成的 config.yaml 读取。
+//! 传输与 Wisland 一致：Clash Verge 默认不开 HTTP external-controller，实际可用的是
+//! 命名管道 `\\.\pipe\verge-mihomo-*`，在管道上手写 HTTP/1.1 请求，secret 从它生成的
+//! config.yaml 读。轮询线程全进程只有一个，没连上时放慢频率。
 use std::{fs, path::PathBuf, sync::{mpsc, Arc, Mutex}, time::{Duration, Instant}};
 
 use serde_json::Value;
@@ -11,31 +10,20 @@ use serde_json::Value;
 /// 一次读取得到的状态快照；界面只读这份数据。
 #[derive(Clone, Default, Debug)]
 pub struct Snapshot {
-    pub connected: bool,
-    pub error: String,
+    /// Clash Verge 的控制管道是否可用。
+    pub running: bool,
     pub version: String,
-    /// rule / global / direct
-    pub mode: String,
-    pub tun: bool,
+    /// 系统代理当前是否打开（注册表 ProxyEnable）。
     pub sysproxy: bool,
-    /// 当前选中的策略组（第一个 Selector）
-    pub group: String,
-    pub node: String,
-    pub nodes: Vec<String>,
-    /// 当前节点的最近一次测速结果（毫秒）
-    pub delay: Option<u32>,
-    pub upload: u64,
-    pub download: u64,
-    pub connections: u32,
-    pub sampled_at: Option<Instant>,
+    /// 系统代理地址，例如 127.0.0.1:7897。
+    pub address: String,
+    pub error: String,
 }
 
-/// 界面向后台线程发起的操作。
 #[derive(Clone, Debug)]
 pub enum Action {
-    SetMode(String),
-    SelectNode(String),
-    TestDelay,
+    /// 打开或关闭 Windows 系统代理。
+    SetSysProxy(bool),
     Refresh,
 }
 
@@ -49,39 +37,39 @@ struct Inner {
     actions: Mutex<Option<mpsc::Sender<(Action, mpsc::Sender<Reply>)>>>,
 }
 
-/// 共享句柄：界面持有它读状态、发动作。
 #[derive(Clone)]
 pub struct Proxy {
     inner: Arc<Inner>,
 }
 
 impl Proxy {
-    pub fn start() -> Proxy {
-        let inner = Arc::new(Inner { snapshot: Mutex::new(Snapshot::default()), actions: Mutex::new(None) });
+    /// 进程内唯一句柄：界面、设置页、测试共用同一个轮询线程。
+    /// 以前每个 App 实例各起一个线程去开管道和读注册表，测试里同时几百个，
+    /// 把系统服务打崩过（0x3B），所以这里必须是单例。
+    pub fn shared() -> Proxy {
+        static SHARED: std::sync::OnceLock<Proxy> = std::sync::OnceLock::new();
+        SHARED.get_or_init(Proxy::start).clone()
+    }
+
+    fn start() -> Proxy {
+        let inner = Arc::new(Inner {
+            snapshot: Mutex::new(Snapshot::default()),
+            actions: Mutex::new(None),
+        });
         let (tx, rx) = mpsc::channel::<(Action, mpsc::Sender<Reply>)>();
         *inner.actions.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
         let worker = inner.clone();
-        let spawned = crate::resources::PROXY.spawn(move || worker_loop(worker, rx)).is_some();
-        if !spawned {
+        if crate::resources::PROXY.spawn(move || worker_loop(worker, rx)).is_none() {
             let mut snap = inner.snapshot.lock().unwrap_or_else(|e| e.into_inner());
             snap.error = "无法启动代理状态线程".into();
         }
         Proxy { inner }
     }
 
-    /// 进程内唯一的代理句柄：界面、设置页、测试共用同一个轮询线程。
-    /// 以前每个 App 实例各起一个线程去开管道和读注册表，测试里同时几百个，
-    /// 直接把系统服务打崩过（0x3B），所以这里必须是单例。
-    pub fn shared() -> Proxy {
-        static SHARED: std::sync::OnceLock<Proxy> = std::sync::OnceLock::new();
-        SHARED.get_or_init(Proxy::start).clone()
-    }
-
     pub fn snapshot(&self) -> Snapshot {
         self.inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// 同步执行一个操作（内部最多等 3 秒）。
     pub fn act(&self, action: Action) -> Result<(), String> {
         let tx = {
             let guard = self.inner.actions.lock().unwrap_or_else(|e| e.into_inner());
@@ -95,50 +83,35 @@ impl Proxy {
             Err(_) => Err("操作超时".into()),
         }
     }
+
+    /// 只有用户点了开关才调用：切系统代理，成功返回新状态。
+    pub fn set_sysproxy(&self, enable: bool) -> Result<(), String> {
+        self.act(Action::SetSysProxy(enable))
+    }
 }
 
 fn worker_loop(inner: Arc<Inner>, rx: mpsc::Receiver<(Action, mpsc::Sender<Reply>)>) {
     let mut client = Client::discover();
     let mut last_refresh = Instant::now() - Duration::from_secs(10);
     loop {
-        // 连上时 2 秒刷新一次；没连上时放慢到 8 秒，只是偶尔看一眼 Clash 起没起。
-        let connected = inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()).connected;
-        let interval = if connected { Duration::from_secs(2) } else { Duration::from_secs(8) };
-        let wait = interval.min(Duration::from_millis(1200));
-        // 先处理动作，顺带做一次刷新。
-        match rx.recv_timeout(wait) {
+        let running = inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()).running;
+        let interval = if running { Duration::from_secs(2) } else { Duration::from_secs(8) };
+        match rx.recv_timeout(interval.min(Duration::from_millis(1200))) {
             Ok((action, reply)) => {
                 let result = match action {
                     Action::Refresh => Ok(()),
-                    Action::SetMode(mode) => client.set_mode(&mode),
-                    Action::SelectNode(node) => client.select_node(&node),
-                    Action::TestDelay => client.test_delay(),
+                    Action::SetSysProxy(enable) => client.set_sysproxy(enable),
                 };
-                if result.is_ok() {
-                    client.refresh(&inner);
-                } else if let Err(message) = &result {
-                    if client.reconnect() {
-                        client.refresh(&inner);
-                    } else {
-                        let mut snap = inner.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                        snap.connected = false;
-                        snap.error = message.clone();
-                    }
-                }
+                client.refresh(&inner);
                 let _ = reply.send(Reply::Done(result));
                 last_refresh = Instant::now();
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if last_refresh.elapsed() >= interval {
-                    if !client.ready() && !client.reconnect() {
-                        let mut snap = inner.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                        snap.connected = false;
-                        if snap.error.is_empty() {
-                            snap.error = "Clash Verge 未运行".into();
-                        }
-                    } else {
-                        client.refresh(&inner);
+                    if !client.ready() {
+                        client.reconnect();
                     }
+                    client.refresh(&inner);
                     last_refresh = Instant::now();
                 }
             }
@@ -161,7 +134,7 @@ impl Client {
     }
 
     fn ready(&self) -> bool {
-        !self.pipe.is_empty()
+        !self.pipe.is_empty() && pipe_exists(&self.pipe)
     }
 
     fn reconnect(&mut self) -> bool {
@@ -185,164 +158,61 @@ impl Client {
         serde_json::from_str(&text).map_err(|e| format!("响应不是 JSON：{e}"))
     }
 
-    fn refresh(&mut self, inner: &Arc<Inner>) {
-        let mut snap = Snapshot { connected: true, ..Default::default() };
-        snap.sysproxy = read_sysproxy();
+    fn refresh(&self, inner: &Arc<Inner>) {
+        let mut snapshot = Snapshot { sysproxy: read_sysproxy(), address: proxy_address(), ..Default::default() };
         match self.request("GET", "/version", None) {
-            Ok(value) => snap.version = value.get("version").and_then(Value::as_str).unwrap_or("").to_string(),
-            Err(error) => {
-                snap.connected = false;
-                snap.error = error;
-                *inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = snap;
-                return;
+            Ok(value) => {
+                snapshot.running = true;
+                snapshot.version = value.get("version").and_then(Value::as_str).unwrap_or("").to_string();
             }
+            Err(error) => snapshot.error = error,
         }
-        if let Ok(configs) = self.request("GET", "/configs", None) {
-            snap.mode = configs.get("mode").and_then(Value::as_str).unwrap_or("rule").to_string();
-            snap.tun = configs.get("tun").and_then(|t| t.get("enable")).and_then(Value::as_bool).unwrap_or(false);
-        }
-        if let Ok(proxies) = self.request("GET", "/proxies", None) {
-            if let Some(map) = proxies.get("proxies").and_then(Value::as_object) {
-                let mut chosen: Option<(String, Vec<String>, String)> = None;
-                for (name, info) in map {
-                    let kind = info.get("type").and_then(Value::as_str).unwrap_or("");
-                    if !matches!(kind, "Selector" | "URLTest" | "Fallback" | "LoadBalance" | "Relay") {
-                        continue;
-                    }
-                    if matches!(name.as_str(), "GLOBAL" | "DIRECT" | "REJECT" | "PASS") {
-                        continue;
-                    }
-                    let now = info.get("now").and_then(Value::as_str).unwrap_or("").to_string();
-                    let all: Vec<String> = info
-                        .get("all")
-                        .and_then(Value::as_array)
-                        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
-                        .unwrap_or_default();
-                    // 组选择：优先名为 Proxy 的组，否则取第一个可用选择器。
-                    let preferred = chosen.as_ref().map(|(current, _, _)| current != "Proxy").unwrap_or(true);
-                    if preferred {
-                        chosen = Some((name.clone(), all, now));
-                    }
-                }
-                if let Some((group, all, now)) = chosen {
-                    // 当前节点的延迟来自该组节点的单独条目。
-                    if let Some(info) = map.get(&now) {
-                        snap.delay = info
-                            .get("history")
-                            .and_then(Value::as_array)
-                            .and_then(|history| history.last())
-                            .and_then(|last| last.get("delay"))
-                            .and_then(Value::as_u64)
-                            .map(|delay| delay as u32);
-                    }
-                    snap.group = group;
-                    snap.nodes = all;
-                    snap.node = now;
-                }
-            }
-        }
-        if let Ok(connections) = self.request("GET", "/connections", None) {
-            if let Some(items) = connections.get("connections").and_then(Value::as_array) {
-                snap.connections = items.len() as u32;
-                let mut up = 0u64;
-                let mut down = 0u64;
-                for item in items {
-                    up += item.get("upload").and_then(Value::as_u64).unwrap_or(0);
-                    down += item.get("download").and_then(Value::as_u64).unwrap_or(0);
-                }
-                snap.upload = up;
-                snap.download = down;
-            }
-        }
-        snap.sampled_at = Some(Instant::now());
-        *inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = snap;
+        *inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = snapshot;
     }
 
-    fn set_mode(&self, mode: &str) -> Result<(), String> {
-        let body = format!(r#"{{"mode":"{mode}"}}"#);
-        self.request("PATCH", "/configs", Some(&body)).map(|_| ())
+    fn set_sysproxy(&self, enable: bool) -> Result<(), String> {
+        write_sysproxy(enable, &proxy_address())
     }
-
-    /// 取当前主选择器：(组名, 当前节点)。Proxy 组优先，其次第一个 Selector。
-    fn current_group(&self) -> Result<(String, String), String> {
-        let proxies = self.request("GET", "/proxies", None)?;
-        let map = proxies
-            .get("proxies")
-            .and_then(Value::as_object)
-            .ok_or_else(|| "没有可切换的策略组".to_string())?;
-        let pick = |name: &String, info: &Value| {
-            matches!(info.get("type").and_then(Value::as_str), Some("Selector"))
-                && name.as_str() != "GLOBAL"
-        };
-        let entry = map
-            .get("Proxy")
-            .filter(|info| pick(&"Proxy".to_string(), info))
-            .map(|info| ("Proxy".to_string(), info))
-            .or_else(|| {
-                map.iter()
-                    .find(|(name, info)| pick(name, info))
-                    .map(|(name, info)| (name.clone(), info))
-            });
-        let (group, info) = entry.ok_or_else(|| "没有可切换的策略组".to_string())?;
-        let now = info.get("now").and_then(Value::as_str).unwrap_or("").to_string();
-        Ok((group, now))
-    }
-
-    fn select_node(&self, node: &str) -> Result<(), String> {
-        let (group, _) = self.current_group()?;
-        let body = serde_json::json!({ "name": node }).to_string();
-        self.request("PUT", &format!("/proxies/{}", encode(&group)), Some(&body)).map(|_| ())
-    }
-
-    fn test_delay(&self) -> Result<(), String> {
-        // 只测当前选中节点，超时 2 秒。
-        let (_, node) = self.current_group()?;
-        if node.is_empty() {
-            return Err("当前没有选中节点".into());
-        }
-        let path = format!(
-            "/proxies/{}/delay?timeout=2000&url=http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204",
-            encode(&node)
-        );
-        self.request("GET", &path, None).map(|_| ())
-    }
-}
-
-fn encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
 }
 
 /// 读 Clash Verge 的运行时配置，取控制管道和 secret。
 fn read_verge_config() -> (String, String) {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        dirs.push(PathBuf::from(appdata).join("io.github.clash-verge-rev.clash-verge-rev"));
-    }
-    dirs.push(PathBuf::from(r"C:\Users\Public\io.github.clash-verge-rev.clash-verge-rev"));
-    for dir in dirs {
-        let path = dir.join("config.yaml");
+    for path in verge_config_paths("config.yaml") {
         let Ok(text) = fs::read_to_string(&path) else { continue };
         let pipe = yaml_value(&text, "external-controller-pipe").unwrap_or_default();
         let secret = yaml_value(&text, "secret").unwrap_or_default();
-        if !pipe.is_empty() {
-            let full = if pipe.starts_with(r"\\") { pipe } else { format!(r"\\.\pipe\{pipe}") };
-            if pipe_exists(&full) {
-                return (full, secret);
-            }
+        if pipe.is_empty() {
+            continue;
+        }
+        let full = if pipe.starts_with(r"\\") { pipe } else { format!(r"\\.\pipe\{pipe}") };
+        if pipe_exists(&full) {
+            return (full, secret);
         }
     }
-    // 配置里没写管道时，退回到枚举 `\\.\pipe\` 找 verge-mihomo。
     if let Some(name) = find_mihomo_pipe() {
         return (name, String::new());
     }
     (String::new(), String::new())
+}
+
+fn verge_config_paths(name: &str) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        paths.push(PathBuf::from(appdata).join("io.github.clash-verge-rev.clash-verge-rev").join(name));
+    }
+    paths.push(PathBuf::from(r"C:\Users\Public\io.github.clash-verge-rev.clash-verge-rev").join(name));
+    paths
+}
+
+/// 系统代理地址：优先用 Clash Verge 配置里的 mixed-port，取不到就按默认 7897。
+fn proxy_address() -> String {
+    for path in verge_config_paths("config.yaml") {
+        let Ok(text) = fs::read_to_string(&path) else { continue };
+        if let Some(port) = yaml_value(&text, "mixed-port").filter(|value| value.chars().all(|c| c.is_ascii_digit())) {
+            return format!("127.0.0.1:{port}");
+        }
+    }
+    "127.0.0.1:7897".into()
 }
 
 fn yaml_value(text: &str, key: &str) -> Option<String> {
@@ -389,9 +259,8 @@ fn find_mihomo_pipe() -> Option<String> {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         let lower = name.to_lowercase();
-        if lower.starts_with("verge-mihomo") && !lower.starts_with("clash-verge-service") {
-            let full = format!(r"\\.\pipe\{name}");
-            return Some(full);
+        if lower.starts_with("verge-mihomo") {
+            return Some(format!(r"\\.\pipe\{name}"));
         }
     }
     None
@@ -401,9 +270,8 @@ fn find_mihomo_pipe() -> Option<String> {
 fn pipe_request(pipe: &str, method: &str, path: &str, secret: &str, body: Option<&str>) -> Result<String, String> {
     use std::io::{Read, Write};
     use std::os::windows::fs::OpenOptionsExt;
-    use windows::Win32::Storage::FileSystem::{FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE};
+    use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
 
-    let _ = FILE_FLAG_OVERLAPPED;
     let mut request = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAccept: application/json\r\n"
     );
@@ -411,8 +279,7 @@ fn pipe_request(pipe: &str, method: &str, path: &str, secret: &str, body: Option
         request.push_str(&format!("Authorization: Bearer {secret}\r\n"));
     }
     if let Some(body) = body {
-        request.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()));
-        request.push_str("\r\n");
+        request.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len()));
         request.push_str(body);
     } else {
         request.push_str("\r\n");
@@ -511,27 +378,71 @@ fn dechunk(data: &[u8]) -> Vec<u8> {
     out
 }
 
+// ————————————————— 系统代理 —————————————————
+
+const INTERNET_SETTINGS: windows::core::PCWSTR =
+    windows::core::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings");
+
+/// 直接读一次注册表（诊断用，不经过轮询快照）。
+pub fn system_proxy_enabled() -> bool {
+    read_sysproxy()
+}
+
 fn read_sysproxy() -> bool {
-    use windows::core::w;
     use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY_CURRENT_USER, KEY_READ, REG_DWORD};
     unsafe {
         let mut key = Default::default();
-        if RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"),
-            0,
-            KEY_READ,
-            &mut key,
-        )
-        .is_err()
-        {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, INTERNET_SETTINGS, 0, KEY_READ, &mut key).is_err() {
             return false;
         }
         let mut data = [0u8; 4];
         let mut size = 4u32;
         let mut kind = REG_DWORD;
-        let result = RegQueryValueExW(key, w!("ProxyEnable"), None, Some(&mut kind), Some(data.as_mut_ptr()), Some(&mut size));
+        let result = RegQueryValueExW(key, windows::core::w!("ProxyEnable"), None, Some(&mut kind), Some(data.as_mut_ptr()), Some(&mut size));
         let _ = RegCloseKey(key);
         result.is_ok() && u32::from_le_bytes(data) != 0
     }
 }
+
+/// 写注册表的 ProxyEnable / ProxyServer，再通知系统设置已变，正在运行的程序立即生效。
+fn write_sysproxy(enable: bool, address: &str) -> Result<(), String> {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegSetValueExW, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_SZ,
+    };
+    unsafe {
+        let mut key = Default::default();
+        let opened = RegOpenKeyExW(HKEY_CURRENT_USER, INTERNET_SETTINGS, 0, KEY_READ | KEY_WRITE, &mut key);
+        if opened.is_err() {
+            return Err(format!("打开注册表失败：{opened:?}"));
+        }
+        let flag: u32 = if enable { 1 } else { 0 };
+        let bytes = flag.to_le_bytes();
+        let result = RegSetValueExW(key, w!("ProxyEnable"), 0, REG_DWORD, Some(&bytes));
+        if result.is_err() {
+            let _ = RegCloseKey(key);
+            return Err(format!("写 ProxyEnable 失败：{result:?}"));
+        }
+        if enable {
+            let wide: Vec<u16> = address.encode_utf16().chain(std::iter::once(0)).collect();
+            let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
+            let result = RegSetValueExW(key, w!("ProxyServer"), 0, REG_SZ, Some(bytes));
+            if result.is_err() {
+                let _ = RegCloseKey(key);
+                return Err(format!("写 ProxyServer 失败：{result:?}"));
+            }
+        }
+        let _ = RegCloseKey(key);
+    }
+    notify_proxy_changed();
+    Ok(())
+}
+
+fn notify_proxy_changed() {
+    use windows::Win32::Networking::WinInet::{InternetSetOptionW, INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED};
+    unsafe {
+        let _ = InternetSetOptionW(None, INTERNET_OPTION_SETTINGS_CHANGED, None, 0);
+        let _ = InternetSetOptionW(None, INTERNET_OPTION_REFRESH, None, 0);
+    }
+}
+
