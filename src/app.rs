@@ -4756,15 +4756,26 @@ impl App {
         let shortcut_width = if shortcuts { shortcut_slot * pages.len() as f32 + group_gap } else { 0.0 };
         let mut x = (PW - dots_width - shortcut_width) / 2.0;
         let mut clicked = None;
+        let mut pending_move: Option<(usize, usize)> = None;
         if shortcuts {
             let row_width = dots_width + shortcut_width;
             // 只在整行已经露出时显示，避免展开过程点击穿到正文控件。
             let Some(row) = c.edge_control(x - 2.0, dot_y - 11.0, row_width + 4.0, 22.0) else { return; };
+            let row_left = x;
+            let mut drop_move: Option<(usize, usize)> = None;
             for &page in pages {
-                let center = x + shortcut_slot / 2.0;
-                let button = row.hit(x, dot_y - 11.0, shortcut_slot, 22.0, ("page-shortcut", page))
+                let slot_center = x + shortcut_slot / 2.0;
+                let button = row.hit_drag(x, dot_y - 11.0, shortcut_slot, 22.0, ("page-shortcut", page))
                     .on_hover_text(self.navigation_page_name(page))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    .on_hover_cursor(egui::CursorIcon::Grab);
+                // 拖动时图标跟着指针走，松手按落点换顺序。
+                let drag_x = button
+                    .dragged()
+                    .then(|| button.interact_pointer_pos())
+                    .flatten()
+                    .map(|p| row.to_local(p).x)
+                    .map(|dx| dx.clamp(row_left + 13.0, row_left + row_width - 13.0));
+                let center = drag_x.unwrap_or(slot_center);
                 let (hover, press) = row.hover_t(&button);
                 let (ink, bg) = if page == self.page {
                     let accent = self.active_page_shortcut_colors()
@@ -4775,8 +4786,13 @@ impl App {
                     (paint::mix(Color32::from_gray(174), theme::WHITE, hover),
                         Color32::from_white_alpha((hover * 25.0) as u8))
                 };
-                row.fill(center - 10.5, dot_y - 9.0, 21.0, 18.0, 5.0, bg);
-                let icon=row.scaled(center, dot_y, 1.0 - 0.08 * press);
+                if drag_x.is_none() {
+                    row.fill(center - 10.5, dot_y - 9.0, 21.0, 18.0, 5.0, bg);
+                } else {
+                    // 拖起来的那格给个底，免得图标悬在空中看不清。
+                    row.fill(center - 11.0, dot_y - 10.0, 22.0, 20.0, 6.0, Color32::from_white_alpha(38));
+                }
+                let icon=row.scaled(center, dot_y, if drag_x.is_some() {1.06} else {1.0 - 0.08 * press});
                 if page<PAGE_NAMES.len() {
                     paint::page_shortcut_icon(&icon, page, center, dot_y, ink);
                 } else {
@@ -4802,8 +4818,18 @@ impl App {
                     }
                 }
                 if button.clicked() { clicked = Some(page); }
+                if button.drag_stopped() {
+                    if let Some(p) = button.interact_pointer_pos() {
+                        let local = row.to_local(p).x;
+                        let index = (((local - row_left) / shortcut_slot).floor() as isize)
+                            .clamp(0, pages.len() as isize - 1) as usize;
+                        let target = pages[index];
+                        if target != page { drop_move = Some((page, target)); }
+                    }
+                }
                 x += shortcut_slot;
             }
+            if let Some(moving) = drop_move { pending_move = Some(moving); }
             x += group_gap;
         }
         if !shortcuts {
@@ -4824,10 +4850,20 @@ impl App {
                 x += w + gap;
             }
         }
+        if let Some((from, to)) = pending_move { self.move_page_slot(from, to); }
         if let Some(i) = clicked {
             let dir = if all_pages.iter().position(|&page|page==i).is_some_and(|index|index>current) {1.0}else{-1.0};
             self.go(i, dir);
         }
+    }
+
+    /// 底栏把图标拖到别处：那一页插到落点位置，顺序立刻存盘。
+    fn move_page_slot(&mut self, from: usize, to: usize) {
+        if from >= PAGE_NAMES.len() || to >= PAGE_NAMES.len() || from == to { return; }
+        let order = &mut self.settings.page_order;
+        let (Some(a), Some(b)) = (order.iter().position(|&page|page==from), order.iter().position(|&page|page==to)) else { return; };
+        if a < b { order[a..=b].rotate_left(1); } else { order[b..=a].rotate_right(1); }
+        self.settings.save();
     }
 
     #[cfg(feature="sdk-js")]
