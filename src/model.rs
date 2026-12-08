@@ -672,7 +672,7 @@ impl Settings {
         // 版本升级后新增的页面不在旧 page_order 里：按页号补到末尾，否则新页面永远排不进去。
         let mut order: Vec<usize> = s.page_order.to_vec();
         order.retain(|page| *page < s.page_order.len());
-        let mut seen = [false; 12];
+        let mut seen = vec![false; s.page_order.len()];
         for page in order.iter() { seen[*page] = true; }
         for page in 0..s.page_order.len() {
             if !seen[page] { order.push(page); }

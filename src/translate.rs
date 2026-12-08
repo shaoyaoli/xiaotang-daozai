@@ -174,6 +174,55 @@ impl Translate {
     }
 }
 
+/// 字幕这类短句用非流式：一次拿到整句，开销比 SSE 小。
+pub fn translate_blocking(text: &str, target: &str, model: &str) -> Result<String, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(String::new());
+    }
+    let key = api_key()?;
+    let payload = json!({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": prompt(target)},
+            {"role": "user", "content": text}
+        ],
+        "temperature": 0.7,
+        "max_tokens": (text.chars().count() as i64 * 3 + 200).min(1200).max(128),
+        "stream": false
+    });
+    let response = agent()
+        .post(&format!("{DEFAULT_BASE}/chat/completions"))
+        .set("Authorization", &format!("Bearer {key}"))
+        .set("Content-Type", "application/json")
+        .timeout(DEADLINE)
+        .send_string(&payload.to_string())
+        .map_err(|error| friendly(error))?;
+    let body = response.into_string().map_err(|_| "读取译文失败".to_string())?;
+    let value = serde_json::from_str::<Value>(&body).map_err(|_| "译文格式无效".to_string())?;
+    let out = value["choices"][0]["message"]["content"].as_str().unwrap_or_default().trim().to_owned();
+    if out.is_empty() {
+        return Err("DeepSeek 没有返回译文".into());
+    }
+    Ok(out)
+}
+
+fn agent() -> ureq::Agent {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(8))
+        .timeout_read(Duration::from_secs(20))
+        .timeout_write(Duration::from_secs(20));
+    // 跟着系统代理走：梯子开着时也能连上 api.deepseek.com。
+    let proxy = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"]
+        .iter()
+        .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()))
+        .or_else(crate::quota::system_proxy);
+    if let Some(proxy) = proxy.and_then(|value| ureq::Proxy::new(&value).ok()) {
+        builder = builder.proxy(proxy);
+    }
+    builder.build()
+}
+
 fn stream(
     key: &str,
     model: &str,
@@ -192,21 +241,7 @@ fn stream(
         "max_tokens": (text.chars().count() as i64 * 3 + 300).min(4000).max(256),
         "stream": true
     });
-    let agent = {
-        let mut builder = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(8))
-            .timeout_read(Duration::from_secs(20))
-            .timeout_write(Duration::from_secs(20));
-        // 跟着系统代理走：梯子开着时也能连上 api.deepseek.com。
-        let proxy = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"]
-            .iter()
-            .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()))
-            .or_else(crate::quota::system_proxy);
-        if let Some(proxy) = proxy.and_then(|value| ureq::Proxy::new(&value).ok()) {
-            builder = builder.proxy(proxy);
-        }
-        builder.build()
-    };
+    let agent = agent();
     let response = agent
         .post(&format!("{DEFAULT_BASE}/chat/completions"))
         .set("Authorization", &format!("Bearer {key}"))
@@ -311,14 +346,43 @@ fn entry() -> Result<keyring::Entry, String> {
     keyring::Entry::new("Daozai.Translate", "api_key").map_err(|_| "无法打开 Windows 凭据管理器".to_string())
 }
 
+/// 与「AI 额度」页的 DeepSeek 账号共用同一把 Key：那边连上/换掉，翻译跟着变。
+pub fn linked_account() -> Option<String> {
+    let config = crate::quota::Config::load();
+    config
+        .accounts
+        .iter()
+        .find(|a| a.provider == crate::quota::Provider::DeepSeek && a.enabled && a.slot.is_some())
+        .or_else(|| config.accounts.iter().find(|a| a.provider == crate::quota::Provider::DeepSeek && a.slot.is_some()))
+        .map(|account| account.alias.clone())
+}
+
+fn shared_deepseek_key() -> Result<String, String> {
+    let config = crate::quota::Config::load();
+    let account = config
+        .accounts
+        .iter()
+        .find(|a| a.provider == crate::quota::Provider::DeepSeek && a.enabled && a.slot.is_some())
+        .or_else(|| config.accounts.iter().find(|a| a.provider == crate::quota::Provider::DeepSeek && a.slot.is_some()))
+        .ok_or_else(|| "还没在「AI 额度」里连接 DeepSeek".to_string())?;
+    let slot = account.slot.as_deref().ok_or_else(|| "DeepSeek 账号缺少 Key".to_string())?;
+    crate::quota::deepseek::stored_key(slot)
+}
+
 pub fn api_key() -> Result<String, String> {
+    if let Ok(key) = shared_deepseek_key() {
+        let key = key.trim().to_owned();
+        if !key.is_empty() {
+            return Ok(key);
+        }
+    }
     let key = entry()?.get_password().map_err(|error| match error {
-        keyring::Error::NoEntry => "还没有填写 DeepSeek API Key，请到「设置 → 翻译」填写".to_string(),
+        keyring::Error::NoEntry => "还没有可用的 DeepSeek API Key：请到「AI 额度」连接 DeepSeek".to_string(),
         _ => "暂时读不到已保存的 API Key".to_string(),
     })?;
     let key = key.trim().to_owned();
     if key.is_empty() {
-        return Err("还没有填写 DeepSeek API Key，请到「设置 → 翻译」填写".into());
+        return Err("还没有可用的 DeepSeek API Key：请到「AI 额度」连接 DeepSeek".into());
     }
     Ok(key)
 }

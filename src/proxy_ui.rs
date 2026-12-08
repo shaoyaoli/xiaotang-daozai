@@ -25,17 +25,14 @@ impl App {
         let enabled = snapshot.running;
         let on = self.proxy_pending.map(|(target, _)| target).unwrap_or(snapshot.sysproxy);
 
-        let left = 16.0;
-        let width = PW - left * 2.0;
-
-        // 开关放在头部标题下方，与设置按钮错开。
+        // 开关放在页面正中间：标题在上方，齿轮在右上角，互相不挡。
         let track_w = 54.0;
         let track_h = 30.0;
-        let center_y = PROXY_H - 20.0;
-        let track_x = left + width - track_w - 2.0;
+        let center_y = 34.0 + (PROXY_H - 34.0) / 2.0;
+        let track_x = (PW - track_w) / 2.0;
         let track_y = center_y - track_h / 2.0;
 
-        let area = c.hit(track_x - 12.0, center_y - 20.0, track_w + 24.0, 40.0, "proxy-sysproxy-card");
+        let area = c.hit(track_x - 32.0, center_y - 20.0, track_w + 64.0, 40.0, "proxy-sysproxy-card");
         let (_hover, pressed) = c.hover_t(&area);
 
         let shown = on && enabled;
@@ -81,16 +78,20 @@ pub(crate) fn draw_pin(app: &mut App, c: &Card, cx: f32) {
         MUTED
     };
     let cy = 15.0;
-    let r = 6.6;
-    let center = c.pos(cx, cy);
-    c.painter.circle_stroke(center, r, Stroke::new(1.25, color));
-    c.painter.line_segment([c.pos(cx - r, cy), c.pos(cx + r, cy)], Stroke::new(1.0, color.gamma_multiply(0.9)));
-    for dx in [-3.1_f32, 3.1] {
-        let half = (r * r - dx * dx).max(0.0).sqrt();
-        c.painter.line_segment([c.pos(cx + dx, cy - half * 0.95), c.pos(cx + dx, cy + half * 0.95)], Stroke::new(0.9, color.gamma_multiply(0.7)));
-    }
+    // 双向箭头：表示“流量经本地端口转发”，比地球更贴合系统代理。
+    let half_w = 6.4;
+    let half_h = 4.6;
+    let head = 2.2;
+    c.stroke(cx - half_w, cy - half_h, half_w * 2.0, half_h * 2.0, 3.0, 1.15, color);
+    let inner = color.gamma_multiply(0.95);
+    c.painter.line_segment([c.pos(cx - 3.4, cy - 2.0), c.pos(cx + 3.4, cy - 2.0)], Stroke::new(1.0, inner));
+    c.painter.line_segment([c.pos(cx + 3.4, cy - 2.0), c.pos(cx + 1.6, cy - 3.4)], Stroke::new(1.0, inner));
+    c.painter.line_segment([c.pos(cx + 3.4, cy - 2.0), c.pos(cx + 1.6, cy - 0.6)], Stroke::new(1.0, inner));
+    c.painter.line_segment([c.pos(cx + 3.4, cy + 2.0), c.pos(cx - 3.4, cy + 2.0)], Stroke::new(1.0, inner));
+    c.painter.line_segment([c.pos(cx - 3.4, cy + 2.0), c.pos(cx - 1.6, cy + 0.6)], Stroke::new(1.0, inner));
+    c.painter.line_segment([c.pos(cx - 3.4, cy + 2.0), c.pos(cx - 1.6, cy + 3.4)], Stroke::new(1.0, inner));
     if on {
-        c.painter.circle_filled(c.pos(cx + r + 1.5, cy - r + 0.5), 1.9, GREEN);
+        c.painter.circle_filled(c.pos(cx + 7.6, cy - 6.2), 1.9, GREEN);
     }
     if c.live && c.hit(cx - 11.0, 3.0, 22.0, 24.0, "proxy-pin").clicked() {
         app.show_page(crate::app::PROXY_PAGE);

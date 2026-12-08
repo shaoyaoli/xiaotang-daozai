@@ -48,6 +48,8 @@ fn save(_slot:&str,_key:&str)->Result<(),String>{Err("当前系统不支持安�
 fn load(slot:&str)->Result<String,String>{credential(slot)?.get_password().map_err(|error|match error {keyring::Error::NoEntry=>"未找到已保存的 DeepSeek API Key，请重新连接".into(),_=>"暂时无法读取 Windows 凭据，请稍后重试".into()})}
 #[cfg(not(windows))]
 fn load(_slot:&str)->Result<String,String>{Err("当前系统不支持读取 API Key".into())}
+/// 给翻译等其他模块复用同一把 Key：与「AI 额度」里连接的 DeepSeek 账号保持一致。
+pub(crate) fn stored_key(slot:&str)->Result<String,String>{load(slot)}
 pub fn forget(account:&Account){
     #[cfg(windows)]
     if let Some(slot)=&account.slot{if let Ok(entry)=credential(slot){let _=entry.delete_credential();}}
