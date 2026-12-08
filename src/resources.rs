@@ -22,6 +22,8 @@ impl Lease {
 impl Drop for Lease {fn drop(&mut self){self.0.active.fetch_sub(1,Ordering::Release);}}
 
 pub static POLLER:Lane=Lane::new("daozai-media",1);
+/// 代理状态轮询：独立线程，避免和媒体轮询互相占位。
+pub static PROXY:Lane=Lane::new("daozai-proxy",1);
 // 允许旧实例正在退出与新实例短暂交接；阻塞任务跨缓存重建仍受此上限约束。
 pub static ARTWORK:Lane=Lane::new("daozai-artwork",2);
 pub static COVER:Lane=Lane::new("daozai-cover",2);
@@ -259,3 +261,4 @@ mod tests {
         assert!(growth<=8,"采样 100 次后句柄增长 {growth} 个");
     }
 }
+

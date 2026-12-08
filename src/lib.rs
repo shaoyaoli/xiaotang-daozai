@@ -80,6 +80,8 @@ mod pet;
 mod pet_expressions;
 mod bar_layout;
 pub mod performance;
+pub mod proxy;
+mod proxy_ui;
 mod performance_ui;
 mod resident_settings;
 mod resident_date;
@@ -121,3 +123,5 @@ mod ui_tests;
 #[cfg(test)]
 #[path = "bin/daozai-record/raster.rs"]
 mod preview_raster;
+
+
