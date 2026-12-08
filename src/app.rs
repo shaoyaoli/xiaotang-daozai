@@ -1107,6 +1107,8 @@ pub struct App {
     pub(crate) proxy: crate::proxy::Proxy,
     /// 节点列表当前翻到第几屏。
     pub(crate) proxy_page: usize,
+    /// 点击后先按目标状态显示，等代理线程回读确认（最多 3 秒）。
+    pub(crate) proxy_pending: Option<(bool, std::time::Instant)>,
     pub(crate) resident_power: (Option<u8>,bool),
 }
 
@@ -1309,7 +1311,7 @@ impl App {
             weather_source,
             updates,
             supporters: crate::supporters::State::new(model::config_dir().join("supporters")),
-            performance: Default::default(), resident: Default::default(), proxy: crate::proxy::Proxy::shared(), proxy_page: 0, resident_power:(None,false),
+            performance: Default::default(), resident: Default::default(), proxy: crate::proxy::Proxy::shared(), proxy_page: 0, proxy_pending: None, resident_power:(None,false),
         }
     }
 
@@ -4666,6 +4668,7 @@ impl App {
             // 详情页的标题带返回箭头，由页面自己画。
             BLUETOOTH_PAGE if self.wireless_focus.is_some() && self.wireless_devices.len()>1 => return,
             BLUETOOTH_PAGE => (crate::tr!("无线", "Wireless "), crate::tr!("设备", "Devices"), theme::CYAN),
+            PROXY_PAGE => (crate::tr!("系统代理", "System proxy"), "", theme::WHITE),
             _ => (crate::tr!("岛仔", "Daozai "), crate::tr!("设置", "Settings"), theme::WHITE),
         };
         let wa = c.text(15.0, base, a, size::TITLE, W::Bold, theme::WHITE, H::Left);
@@ -5355,6 +5358,7 @@ impl App {
         }
     }
 }
+
 
 
 

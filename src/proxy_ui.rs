@@ -1,47 +1,49 @@
 //! 代理页：只有一个系统代理开关。
 //!
 //! 点一下写注册表 ProxyEnable / ProxyServer，再通知系统刷新，正在运行的程序立即生效。
-//! 与 Clash Verge 自身的开关不联动，只保证系统代理实际生效。
+//! 与 Clash Verge 自身的开关不联动，只保证系统代理实际生效。标题由页面头部绘制。
 use crate::{
     app::{App, Cmd, PROXY_H, PW},
-    paint::{Card, H},
-    theme::{self, W},
+    paint::Card,
 };
 use eframe::egui::{self, Color32, Stroke};
 
 const MUTED: Color32 = Color32::from_rgb(150, 150, 158);
 const FAINT: Color32 = Color32::from_rgb(96, 96, 104);
 const TRACK_OFF: Color32 = Color32::from_rgb(64, 64, 70);
+const GREEN: Color32 = Color32::from_rgb(52, 199, 107);
 
 impl App {
     pub(crate) fn page_proxy(&mut self, c: &Card, _cmds: &mut Vec<Cmd>) {
         let snapshot = self.proxy.snapshot();
+        // 点击后先按目标状态显示，回读一致或超过 3 秒就交给真实状态。
+        if let Some((target, at)) = self.proxy_pending {
+            if target == snapshot.sysproxy || at.elapsed().as_secs_f32() > 3.0 {
+                self.proxy_pending = None;
+            }
+        }
+        let enabled = snapshot.running;
+        let on = self.proxy_pending.map(|(target, _)| target).unwrap_or(snapshot.sysproxy);
+
         let left = 16.0;
         let width = PW - left * 2.0;
-        let top = 12.0;
-        let height = PROXY_H - top - 8.0;
-        let enabled = snapshot.running;
-        let on = snapshot.sysproxy;
 
-        let area = c.hit(left, top, width, height, "proxy-sysproxy-card");
-        let (_hover, pressed) = c.hover_t(&area);
-
-        // 只留左上角标题，其余说明文字全部去掉。
-        let title = crate::tr!("系统代理", "System proxy");
-        c.centered_text(left + 2.0, top + 22.0, title, 15.0, W::Bold, if enabled { theme::WHITE } else { MUTED }, H::Left);
-
-        // 开关：轨道 + 白色滑块，打开为绿色，切换时滑块带一点缓动。
+        // 开关放在头部标题下方，与设置按钮错开。
         let track_w = 54.0;
         let track_h = 30.0;
+        let center_y = PROXY_H - 20.0;
         let track_x = left + width - track_w - 2.0;
-        let track_y = top + 22.0 - track_h / 2.0;
+        let track_y = center_y - track_h / 2.0;
+
+        let area = c.hit(track_x - 12.0, center_y - 20.0, track_w + 24.0, 40.0, "proxy-sysproxy-card");
+        let (_hover, pressed) = c.hover_t(&area);
+
         let shown = on && enabled;
         let progress = c.ui.ctx().animate_bool_with_time(egui::Id::new("proxy-sysproxy-knob"), shown, 0.16);
-        let green = Color32::from_rgb(52, 199, 107);
         let track_color = if !enabled {
             TRACK_OFF
         } else {
-            let base = crate::paint::mix(TRACK_OFF, green, progress);
+            let base = crate::paint::mix(TRACK_OFF, GREEN, progress);
             crate::paint::mix(base, Color32::from_rgb(70, 216, 124), pressed * 0.6)
         };
         c.fill(track_x, track_y, track_w, track_h, track_h / 2.0, track_color);
@@ -50,15 +52,19 @@ impl App {
         }
         let knob_r = 12.5;
         let knob_x = track_x + knob_r + 2.5 + progress * (track_w - (knob_r + 2.5) * 2.0);
-        let knob_y = track_y + track_h / 2.0;
-        c.circle(knob_x, knob_y + 0.8, knob_r, Color32::from_black_alpha(70));
-        c.circle(knob_x, knob_y, knob_r, if enabled { Color32::WHITE } else { Color32::from_rgb(222, 222, 226) });
+        c.circle(knob_x, center_y + 0.8, knob_r, Color32::from_black_alpha(70));
+        c.circle(knob_x, center_y, knob_r, if enabled { Color32::WHITE } else { Color32::from_rgb(222, 222, 226) });
         if progress > 0.5 {
-            c.circle(knob_x, knob_y, knob_r * 0.34, green);
+            c.circle(knob_x, center_y, knob_r * 0.34, GREEN);
         }
 
         if enabled && c.live && area.clicked() {
-            let _ = self.proxy.set_sysproxy(!on);
+            let target = !on;
+            if self.proxy.set_sysproxy(target).is_ok() {
+                self.proxy_pending = Some((target, std::time::Instant::now()));
+            }
+            c.ui.ctx().request_repaint();
+            c.ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
         }
     }
 }
@@ -70,23 +76,21 @@ pub(crate) fn draw_pin(app: &mut App, c: &Card, cx: f32) {
     let color = if !snapshot.running {
         FAINT
     } else if on {
-        Color32::from_rgb(52, 199, 107)
+        GREEN
     } else {
         MUTED
     };
     let cy = 15.0;
     let r = 6.6;
     let center = c.pos(cx, cy);
-    let stroke = Stroke::new(1.25, color);
-    c.painter.circle_stroke(center, r, stroke);
-    // 经线：一条竖向椭圆用两段弧代替
+    c.painter.circle_stroke(center, r, Stroke::new(1.25, color));
     c.painter.line_segment([c.pos(cx - r, cy), c.pos(cx + r, cy)], Stroke::new(1.0, color.gamma_multiply(0.9)));
     for dx in [-3.1_f32, 3.1] {
         let half = (r * r - dx * dx).max(0.0).sqrt();
         c.painter.line_segment([c.pos(cx + dx, cy - half * 0.95), c.pos(cx + dx, cy + half * 0.95)], Stroke::new(0.9, color.gamma_multiply(0.7)));
     }
     if on {
-        c.painter.circle_filled(c.pos(cx + r + 1.5, cy - r + 0.5), 1.9, Color32::from_rgb(52, 199, 107));
+        c.painter.circle_filled(c.pos(cx + r + 1.5, cy - r + 0.5), 1.9, GREEN);
     }
     if c.live && c.hit(cx - 11.0, 3.0, 22.0, 24.0, "proxy-pin").clicked() {
         app.show_page(crate::app::PROXY_PAGE);
