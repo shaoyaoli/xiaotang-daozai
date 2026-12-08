@@ -83,18 +83,6 @@ impl Translate {
         let _ = std::fs::remove_file(history_path());
     }
 
-    /// 目标语言：zh / en / ja / ko。
-    pub fn target(&self) -> String {
-        self.prefs.lock().ok().map(|p| p.target.clone()).filter(|v| !v.is_empty()).unwrap_or_else(|| "zh".into())
-    }
-
-    pub fn set_target(&self, value: &str) {
-        if let Ok(mut prefs) = self.prefs.lock() {
-            prefs.target = value.to_owned();
-            save_prefs(&prefs);
-        }
-    }
-
     pub fn model(&self) -> String {
         self.prefs.lock().ok().map(|p| p.model.clone()).filter(|v| !v.is_empty()).unwrap_or_else(|| DEFAULT_MODEL.into())
     }
@@ -142,7 +130,6 @@ impl Translate {
         let inner = self.inner.clone();
         let history = self.history.clone();
         let seq = self.seq.clone();
-        let target = self.target();
         let model = self.model();
         std::thread::spawn(move || {
             let alive = || seq.load(Ordering::SeqCst) == token;
@@ -159,7 +146,7 @@ impl Translate {
                 Ok(key) => key,
                 Err(error) => return fail(error),
             };
-            match stream(&key, &model, &target, &text, &inner, &alive) {
+            match stream(&key, &model, &text, &inner, &alive) {
                 Ok(Some(out)) => {
                     if let Ok(mut snap) = inner.lock() {
                         snap.busy = false;
@@ -172,39 +159,6 @@ impl Translate {
             }
         });
     }
-}
-
-/// 字幕这类短句用非流式：一次拿到整句，开销比 SSE 小。
-pub fn translate_blocking(text: &str, target: &str, model: &str) -> Result<String, String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(String::new());
-    }
-    let key = api_key()?;
-    let payload = json!({
-        "model": model,
-        "messages": [
-            {"role": "system", "content": prompt(target)},
-            {"role": "user", "content": text}
-        ],
-        "temperature": 0.7,
-        "max_tokens": (text.chars().count() as i64 * 3 + 200).min(1200).max(128),
-        "stream": false
-    });
-    let response = agent()
-        .post(&format!("{DEFAULT_BASE}/chat/completions"))
-        .set("Authorization", &format!("Bearer {key}"))
-        .set("Content-Type", "application/json")
-        .timeout(DEADLINE)
-        .send_string(&payload.to_string())
-        .map_err(|error| friendly(error))?;
-    let body = response.into_string().map_err(|_| "读取译文失败".to_string())?;
-    let value = serde_json::from_str::<Value>(&body).map_err(|_| "译文格式无效".to_string())?;
-    let out = value["choices"][0]["message"]["content"].as_str().unwrap_or_default().trim().to_owned();
-    if out.is_empty() {
-        return Err("DeepSeek 没有返回译文".into());
-    }
-    Ok(out)
 }
 
 fn agent() -> ureq::Agent {
@@ -226,7 +180,6 @@ fn agent() -> ureq::Agent {
 fn stream(
     key: &str,
     model: &str,
-    target: &str,
     text: &str,
     inner: &Arc<Mutex<Snap>>,
     alive: &dyn Fn() -> bool,
@@ -234,7 +187,7 @@ fn stream(
     let payload = json!({
         "model": model,
         "messages": [
-            {"role": "system", "content": prompt(target)},
+            {"role": "system", "content": prompt()},
             {"role": "user", "content": text}
         ],
         "temperature": 1.0,
@@ -281,16 +234,16 @@ fn stream(
     Ok(Some(out))
 }
 
-fn prompt(target: &str) -> String {
-    let (name, extra) = match target {
-        "en" => ("English", "Use natural, concise English. Keep the tone, tense and politeness level of the source."),
-        "ja" => ("日本語", "自然で簡潔な日本語にしてください。原文の口調・時制・敬語の段階を保ってください。"),
-        "ko" => ("한국어", "자연스럽고 간결한 한국어로 옮기세요. 원문의 말투와 시제, 높임말 단계를 유지하세요."),
-        _ => ("简体中文", "译文自然、简洁，符合中文表达习惯；保留原文的语气、时态、否定和疑问。"),
-    };
-    format!(
-        "你是专业翻译。把用户给出的文本翻译成{name}。\n要求：\n1. 只输出译文，不加解释、原文、引号或前后缀。\n2. {extra}\n3. 保留原文的段落与换行结构；专有名词用人所共知的译法，没有时音译或保留原文。\n4. 网络用语和俚语按语境意译。\n5. 原文省略主语时不擅自补出；句子没说完时保留未完成的语气。\n6. 输入不是{name}也照样翻译成{name}。\n7. 如果输入只是一个单词或很短的词组：第一行给释义，第二行给读音或简短补充说明。"
-    )
+fn prompt() -> String {
+    "你是专业翻译。把用户给出的文本翻译成简体中文。\n\
+     要求：\n\
+     1. 先自动判断原文是什么语言（中文、英文、日文、韩文或其他），再翻译成简体中文。\n\
+     2. 只输出译文，不加解释、原文、引号或前后缀。\n\
+     3. 译文自然、简洁，符合中文表达习惯；保留原文的语气、时态、否定和疑问。\n\
+     4. 保留原文的段落与换行结构；专有名词用人所共知的译法，没有时音译或保留原文。\n\
+     5. 网络用语和俚语按语境意译。\n\
+     6. 原文已经是中文时，只做通顺化，不改变意思。"
+        .to_string()
 }
 
 fn friendly(error: ureq::Error) -> String {

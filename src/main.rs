@@ -983,7 +983,6 @@ impl eframe::App for Shell {
                 out = Some(draw());
             });
         let Some(out) = out else { return };
-        daozai::subtitle_ui::show(ctx);
         #[cfg(windows)]
         if !self.app.settings.dock.is_side() && self.next_horizontal_width(ctx.pixels_per_point()) != self.horizontal_width {
             ctx.request_repaint();

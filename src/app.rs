@@ -1112,14 +1112,6 @@ pub struct App {
     pub(crate) proxy_pending: Option<(bool, std::time::Instant)>,
     /// 翻译：DeepSeek 流式。
     pub(crate) translate: crate::translate::Translate,
-    /// 翻译页当前页签：0 文本、1 实时字幕。
-    pub(crate) translate_tab: u8,
-    /// 翻译页输入框里的草稿。
-    pub(crate) translate_input: String,
-    /// 输入框是否拿到焦点（决定岛是否保持展开）。
-    pub(crate) translate_focus: bool,
-    /// 实时字幕：Python 侧车 + 结果。
-    pub(crate) subtitle: crate::subtitle::Subtitle,
     pub(crate) resident_power: (Option<u8>,bool),
 }
 
@@ -1322,7 +1314,7 @@ impl App {
             weather_source,
             updates,
             supporters: crate::supporters::State::new(model::config_dir().join("supporters")),
-            performance: Default::default(), resident: Default::default(), proxy: crate::proxy::Proxy::shared(), proxy_page: 0, proxy_pending: None, translate: crate::translate::Translate::shared(), translate_tab: 0, translate_input: String::new(), translate_focus: false, subtitle: crate::subtitle::Subtitle::shared(), resident_power:(None,false),
+            performance: Default::default(), resident: Default::default(), proxy: crate::proxy::Proxy::shared(), proxy_page: 0, proxy_pending: None, translate: crate::translate::Translate::shared(), resident_power:(None,false),
         }
     }
 
@@ -2235,7 +2227,7 @@ impl App {
     pub fn is_editing(&self) -> bool {
         #[cfg(feature="sdk-js")]
         if self.plugin_form_focused { return true; }
-        self.adding || self.editing.is_some() || self.todo_choosing || self.task_dialog.is_some() || self.calendar.draft.is_some() || self.settings_editing || self.translate_focus
+        self.adding || self.editing.is_some() || self.todo_choosing || self.task_dialog.is_some() || self.calendar.draft.is_some() || self.settings_editing
     }
 
     pub fn foreground_changed(&mut self,ctx:&egui::Context) {

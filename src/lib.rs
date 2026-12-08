@@ -84,8 +84,6 @@ pub mod proxy;
 mod proxy_ui;
 pub mod translate;
 mod translate_ui;
-pub mod subtitle;
-pub mod subtitle_ui;
 mod performance_ui;
 mod resident_settings;
 mod resident_date;

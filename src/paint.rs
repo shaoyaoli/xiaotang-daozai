@@ -672,7 +672,7 @@ pub fn note(c: &Card, cx: f32, cy: f32, size: f32, color: Color32) {
 
 /// 底部快捷切换使用适合小尺寸的单色图标。
 pub(crate) fn page_shortcut_icon(c: &Card, page: usize, x: f32, y: f32, color: Color32) {
-    use crate::app::{BLUETOOTH_PAGE, CALENDAR_PAGE, FOCUS_PAGE, MAIL_PAGE, MUSIC_PAGE, PERFORMANCE_PAGE, QUOTA_PAGE, SHELF_PAGE, TODO_PAGE, WATER_PAGE, WEATHER_PAGE};
+    use crate::app::{BLUETOOTH_PAGE, CALENDAR_PAGE, FOCUS_PAGE, MAIL_PAGE, MUSIC_PAGE, PERFORMANCE_PAGE, PROXY_PAGE, QUOTA_PAGE, SHELF_PAGE, TODO_PAGE, TRANSLATE_PAGE, WATER_PAGE, WEATHER_PAGE};
 
     let c = c.shifted(x, y);
     let stroke = 1.15;
@@ -730,6 +730,23 @@ pub(crate) fn page_shortcut_icon(c: &Card, page: usize, x: f32, y: f32, color: C
         BLUETOOTH_PAGE => {
             path(&[(0.0, -6.0), (4.0, -2.9), (-3.8, 3.2)]);
             path(&[(0.0, -6.0), (0.0, 6.0), (4.0, 2.9), (-3.8, -3.2)]);
+        }
+        // 代理：一上一下两个反向箭头——流量被接管、改道转发。
+        PROXY_PAGE => {
+            line((-5.4, -2.7), (2.8, -2.7));
+            c.poly(&[(4.9, -2.7), (2.6, -4.1), (2.6, -1.3)], color);
+            line((5.4, 2.7), (-2.8, 2.7));
+            c.poly(&[(-4.9, 2.7), (-2.6, 1.3), (-2.6, 4.1)], color);
+        }
+        // 翻译：左边 A、右边 文——直译与意译的对照。
+        TRANSLATE_PAGE => {
+            line((-5.6, 4.2), (-3.6, -4.6));
+            line((-3.6, -4.6), (-1.6, 4.2));
+            line((-4.9, 1.3), (-2.3, 1.3));
+            line((1.8, -4.6), (1.8, -3.2));
+            line((1.2, -2.0), (5.6, -2.0));
+            line((3.4, -4.2), (2.2, 4.2));
+            line((3.6, -0.6), (5.7, 4.2));
         }
         _ => outline(-5.5, -4.5, 11.0, 9.0),
     }
