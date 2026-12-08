@@ -99,6 +99,37 @@ pub(crate) const PAGE_SHORTCUT_KEYS: [&str; PAGE_NAMES.len()] = [
 ];
 pub(crate) const PAGE_SETTINGS_TABS: [usize; 13] = [1,2,3,5,4,7,11,8,12,15,crate::extras::SETTINGS_TAB_WIRELESS,crate::extras::SETTINGS_TAB_PROXY,crate::extras::SETTINGS_TAB_TRANSLATE];
 
+/// 皮肤没给颜色的页面用这套默认色，保证每个图标切过去都会变色。
+const PAGE_SHORTCUT_DEFAULT: [[u8; 3]; PAGE_NAMES.len()] = [
+    [0xFA,0x3E,0x72], // 音乐
+    [0xFF,0x8A,0x30], // 番茄
+    [0x2F,0xB3,0x5A], // 健康
+    [0x5B,0x6E,0xE1], // 置物架
+    [0x23,0xC5,0x75], // 待办
+    [0x14,0xA3,0xA3], // 邮箱
+    [0x3D,0x8F,0x65], // AI 额度
+    [0xF0,0x8A,0x24], // 日历
+    [0x4C,0x9B,0xE8], // 天气
+    [0x20,0x7C,0x80], // 性能
+    [0x4E,0xBB,0xFF], // 无线
+    [0x8B,0x7B,0xFF], // 系统代理
+    [0xE8,0x8B,0x3A], // 翻译
+];
+
+/// 插件页按 id 生成稳定色相，皮肤没配色的插件页也有自己的颜色。
+fn hue_color(id: &str) -> Color32 {
+    let hash = id.bytes().fold(0u32, |acc, byte| acc.wrapping_mul(31).wrapping_add(byte as u32));
+    let h = (hash % 360) as f32 / 60.0;
+    let c = 0.95 * 0.62;
+    let x = c * (1.0 - ((h % 2.0) - 1.0).abs());
+    let (r, g, b) = match h as u32 {
+        0 => (c, x, 0.0), 1 => (x, c, 0.0), 2 => (0.0, c, x),
+        3 => (0.0, x, c), 4 => (x, 0.0, c), _ => (c, 0.0, x),
+    };
+    let m = 0.95 - c;
+    Color32::from_rgb(((r + m) * 255.0) as u8, ((g + m) * 255.0) as u8, ((b + m) * 255.0) as u8)
+}
+
 // ---------- 动效参数 ----------
 /// 悬停意图缓冲：光标停留这么久才真正展开（期间药丸轻微胀大作为反馈），防误触。
 const HOVER_INTENT: f64 = 0.20;
@@ -930,6 +961,10 @@ pub struct App {
     page_to_offset: f32,
     page_t0: f64,
     dots: [Spring; 11],
+    /// 底栏正在拖动的页（按住图标换序时非空）。
+    nav_drag: Option<usize>,
+    /// 底栏每个图标的横向位置，靠弹簧过渡，换序时像水一样滑过去。
+    nav_slots: std::collections::BTreeMap<usize, Spring>,
     wheel_delta: f32,
     pub(crate) content_scroll: Option<(egui::Id, f32)>,
     wheel_at: f64,
@@ -1230,6 +1265,8 @@ impl App {
             page_to_offset: 0.0,
             page_t0: -10.0,
             dots: std::array::from_fn(|i| Spring::new(if i == initial_page { 16.0 } else { 4.0 }, 380.0, 0.86)),
+            nav_drag: None,
+            nav_slots: Default::default(),
             wheel_delta: 0.0,
             content_scroll: None,
             wheel_at: -1.0,
@@ -4730,9 +4767,40 @@ impl App {
         }
         // 页数较多时，底栏随当前页移动，滚轮仍可切到每一页。
         let max_slots=if shortcuts {PAGE_NAMES.len()}else{40};
-        let current=all_pages.iter().position(|&page|page==self.page).unwrap_or_default();
-        let start=current.saturating_sub(max_slots/2).min(all_pages.len().saturating_sub(max_slots));
-        let pages=&all_pages[start..(start+max_slots).min(all_pages.len())];
+        let slot_w = 26.0f32;
+        let mut all_pages = all_pages;
+        // 底栏只显示当前页附近的一段窗口。
+        let page_now = self.page;
+        let window = |all:&[usize]| {
+            let current = all.iter().position(|&page|page==page_now).unwrap_or_default();
+            let start = current.saturating_sub(max_slots/2).min(all.len().saturating_sub(max_slots));
+            (start, (start+max_slots).min(all.len()))
+        };
+        let (mut start, mut end) = window(&all_pages);
+        // 拖动换序：指针压到哪一格，这一页就当场地插到那一格，其余图标弹簧让位。
+        if shortcuts {
+            if let Some(drag) = self.nav_drag {
+                let row_left = (PW - slot_w * (end - start) as f32) / 2.0;
+                let index = c.painter.ctx().input(|i| i.pointer.interact_pos()).map(|p| c.to_local(p).x).map(|px| {
+                    (((px - row_left) / slot_w).floor() as isize).clamp(0, (end - start) as isize - 1) as usize
+                });
+                if let Some(index) = index {
+                    let target = all_pages[start + index];
+                    if target != drag {
+                        self.move_page_slot_live(drag, target);
+                        all_pages = self.navigation_pages().collect();
+                        (start, end) = window(&all_pages);
+                    }
+                }
+                // 松手才落盘，拖动中按下的每一格都已经即时重排。
+                if !c.painter.ctx().input(|i| i.pointer.any_down()) {
+                    self.nav_drag = None;
+                    self.settings.save();
+                }
+            }
+        }
+        let current = all_pages.iter().position(|&page|page==self.page).unwrap_or_default();
+        let pages = &all_pages[start..end];
         let dot_width=|page:usize|self.dots.get(page).map_or(if page==self.page {16.0}else{4.0},|dot|dot.pos);
         let gap = if shortcuts { 3.0 } else { 4.0 };
         let dot_scale = if shortcuts { 0.75 } else { 1.0 };
@@ -4756,43 +4824,49 @@ impl App {
         let shortcut_width = if shortcuts { shortcut_slot * pages.len() as f32 + group_gap } else { 0.0 };
         let mut x = (PW - dots_width - shortcut_width) / 2.0;
         let mut clicked = None;
-        let mut pending_move: Option<(usize, usize)> = None;
         if shortcuts {
             let row_width = dots_width + shortcut_width;
             // 只在整行已经露出时显示，避免展开过程点击穿到正文控件。
             let Some(row) = c.edge_control(x - 2.0, dot_y - 11.0, row_width + 4.0, 22.0) else { return; };
             let row_left = x;
-            let mut drop_move: Option<(usize, usize)> = None;
-            for &page in pages {
-                let slot_center = x + shortcut_slot / 2.0;
-                let button = row.hit_drag(x, dot_y - 11.0, shortcut_slot, 22.0, ("page-shortcut", page))
+            let dt = c.painter.ctx().input(|i| i.stable_dt).clamp(0.001, 0.05);
+            let pointer_x = c.painter.ctx().input(|i| i.pointer.interact_pos()).map(|p| row.to_local(p).x);
+            let mut animating = false;
+            for (index, &page) in pages.iter().enumerate() {
+                let slot_x = row_left + slot_w * (index as f32 + 0.5);
+                let dragging = self.nav_drag == Some(page);
+                // 换序时每个图标都往自己的新位置弹过去，带一点过冲，像水一样让位。
+                let center = {
+                    let spring = self.nav_slots.entry(page)
+                        .or_insert_with(|| Spring::new(slot_x, 460.0, 0.58));
+                    spring.target = slot_x;
+                    if dragging {
+                        spring.snap(pointer_x.unwrap_or(slot_x));
+                    } else {
+                        spring.step(dt);
+                        if !spring.settled(120.0) { animating = true; }
+                    }
+                    spring.pos
+                };
+                let button = row.hit_drag(center - slot_w / 2.0, dot_y - 11.0, slot_w, 22.0, ("page-shortcut", page))
                     .on_hover_text(self.navigation_page_name(page))
                     .on_hover_cursor(egui::CursorIcon::Grab);
-                // 拖动时图标跟着指针走，松手按落点换顺序。
-                let drag_x = button
-                    .dragged()
-                    .then(|| button.interact_pointer_pos())
-                    .flatten()
-                    .map(|p| row.to_local(p).x)
-                    .map(|dx| dx.clamp(row_left + 13.0, row_left + row_width - 13.0));
-                let center = drag_x.unwrap_or(slot_center);
+                if button.drag_started() { self.nav_drag = Some(page); }
                 let (hover, press) = row.hover_t(&button);
                 let (ink, bg) = if page == self.page {
-                    let accent = self.active_page_shortcut_colors()
-                        .and_then(|colors| PAGE_SHORTCUT_KEYS.get(page).and_then(|key|colors.get(*key)))
-                        .map_or(theme::GRAY, |&[r, g, b]| Color32::from_rgb(r, g, b));
+                    let accent = self.page_shortcut_color(page);
                     (paint::mix(accent, theme::WHITE, 0.45), paint::alpha(accent, 0.30))
                 } else {
                     (paint::mix(Color32::from_gray(174), theme::WHITE, hover),
                         Color32::from_white_alpha((hover * 25.0) as u8))
                 };
-                if drag_x.is_none() {
-                    row.fill(center - 10.5, dot_y - 9.0, 21.0, 18.0, 5.0, bg);
-                } else {
+                if dragging {
                     // 拖起来的那格给个底，免得图标悬在空中看不清。
                     row.fill(center - 11.0, dot_y - 10.0, 22.0, 20.0, 6.0, Color32::from_white_alpha(38));
+                } else {
+                    row.fill(center - 10.5, dot_y - 9.0, 21.0, 18.0, 5.0, bg);
                 }
-                let icon=row.scaled(center, dot_y, if drag_x.is_some() {1.06} else {1.0 - 0.08 * press});
+                let icon=row.scaled(center, dot_y, if dragging {1.08} else {1.0 - 0.08 * press});
                 if page<PAGE_NAMES.len() {
                     paint::page_shortcut_icon(&icon, page, center, dot_y, ink);
                 } else {
@@ -4818,18 +4892,8 @@ impl App {
                     }
                 }
                 if button.clicked() { clicked = Some(page); }
-                if button.drag_stopped() {
-                    if let Some(p) = button.interact_pointer_pos() {
-                        let local = row.to_local(p).x;
-                        let index = (((local - row_left) / shortcut_slot).floor() as isize)
-                            .clamp(0, pages.len() as isize - 1) as usize;
-                        let target = pages[index];
-                        if target != page { drop_move = Some((page, target)); }
-                    }
-                }
-                x += shortcut_slot;
             }
-            if let Some(moving) = drop_move { pending_move = Some(moving); }
+            if animating { c.painter.ctx().request_repaint(); }
             x += group_gap;
         }
         if !shortcuts {
@@ -4850,20 +4914,36 @@ impl App {
                 x += w + gap;
             }
         }
-        if let Some((from, to)) = pending_move { self.move_page_slot(from, to); }
         if let Some(i) = clicked {
             let dir = if all_pages.iter().position(|&page|page==i).is_some_and(|index|index>current) {1.0}else{-1.0};
             self.go(i, dir);
         }
     }
 
-    /// 底栏把图标拖到别处：那一页插到落点位置，顺序立刻存盘。
-    fn move_page_slot(&mut self, from: usize, to: usize) {
+    /// 拖动中实时换序：拖动页插到落点位置，只改内存，松手才存盘。
+    fn move_page_slot_live(&mut self, from: usize, to: usize) {
         if from >= PAGE_NAMES.len() || to >= PAGE_NAMES.len() || from == to { return; }
         let order = &mut self.settings.page_order;
         let (Some(a), Some(b)) = (order.iter().position(|&page|page==from), order.iter().position(|&page|page==to)) else { return; };
         if a < b { order[a..=b].rotate_left(1); } else { order[b..=a].rotate_right(1); }
-        self.settings.save();
+    }
+
+    /// 当前页图标该用的颜色：皮肤给了就用皮肤的，没给的页面用自带配色（插件页按 id 取稳定色相）。
+    fn page_shortcut_color(&self, page: usize) -> Color32 {
+        #[cfg(feature="sdk-js")]
+        if let Some(&[r, g, b]) = self.active_page_shortcut_colors()
+            .and_then(|colors| colors.get(&self.keyboard_page_key(page)))
+        {
+            return Color32::from_rgb(r, g, b);
+        }
+        if let Some(&[r, g, b]) = PAGE_SHORTCUT_DEFAULT.get(page) {
+            return Color32::from_rgb(r, g, b);
+        }
+        #[cfg(feature="sdk-js")]
+        let id = self.status_pages.get(page - PAGE_NAMES.len()).map(|(id, _)| id.as_str()).unwrap_or_default();
+        #[cfg(not(feature="sdk-js"))]
+        let id: &str = "";
+        hue_color(id)
     }
 
     #[cfg(feature="sdk-js")]
