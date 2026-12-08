@@ -641,6 +641,7 @@ pub(super) fn group(
         looping: None,
         burst: None,
         hit: None,
+        slide: false,
         hover: None,
         scroll: None,
         tips: Vec::new(),

@@ -1057,11 +1057,8 @@ impl LocalPlugins {
         }
         let Some(action) = action else { return false; };
         if queueable {
-            if !self.interactions.can_queue_status_action(id)
-                || self.jobs.get(id).and_then(|job| job.action.as_ref()).is_some_and(|(id, _)| id == action)
-                || self.interactions.calls.get(id).into_iter().flatten()
-                    .any(|call| call.action().is_some_and(|(id, _)| id == action))
-            {
+            // 同一个动作连点两次也是两次独立意图（例如开关快速切换），只受队列长度限制。
+            if !self.interactions.can_queue_status_action(id) {
                 return false;
             }
         } else if !self.action_available(id) {

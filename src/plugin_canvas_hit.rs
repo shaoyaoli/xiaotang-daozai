@@ -18,6 +18,11 @@ use std::collections::BTreeMap;
 
 pub(super) type NodeKey = egui::Id;
 
+/// 拖动滑块时，比例变化超过这个步长才继续发动作。
+const SLIDE_STEP: f32 = 0.02;
+/// 拖动滑块时两次动作之间的最短间隔。
+const SLIDE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(140);
+
 pub(super) fn key(parent: NodeKey, index: usize, node: &Node) -> NodeKey {
     node.id.as_ref().map_or_else(
         || parent.with(index),
@@ -29,6 +34,8 @@ pub(super) fn key(parent: NodeKey, index: usize, node: &Node) -> NodeKey {
 pub(super) struct InputState {
     scroll: BTreeMap<u64, f32>,
     hover: BTreeMap<u64, HoverTrack>,
+    /// 滑块上次发出的比例与时刻，用来限制拖动时的动作频率。
+    slides: BTreeMap<u64, (f32, std::time::Instant)>,
 }
 
 #[derive(Clone, Copy)]
@@ -58,6 +65,7 @@ struct Region<'a> {
     bounds: Rect,
     clip: Clip,
     hit: Option<&'a Hit>,
+    slide: bool,
     hover: Option<&'a Hover>,
     scroll_end: Option<f32>,
     scroll_scale: f32,
@@ -278,7 +286,12 @@ impl InputState {
             }
             let details = region.hover.filter(|hover| !hover.details.is_empty());
             let id = input.id.with((input.options.revision, region.key));
-            let response = c.ui.interact(rect, id, egui::Sense::click());
+            let sense = if region.slide {
+                egui::Sense::click_and_drag()
+            } else {
+                egui::Sense::click()
+            };
+            let response = c.ui.interact(rect, id, sense);
             if response.has_focus() && tip.is_none() {
                 if let Some(hover) = details {
                     tip = Some(HoverOverlay::Details { lines: hover.details.clone(), anchor: region.bounds });
@@ -287,12 +300,40 @@ impl InputState {
             if response.hovered() && under_pointer(&region) {
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             }
+            if region.slide {
+                if let Hit::Action(name) = action {
+                    let pressed = response.is_pointer_button_down_on() || response.dragged();
+                    if pressed {
+                        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if (pressed || response.clicked() || response.drag_stopped()) && pointer.is_some() {
+                        if let Some(p) = pointer {
+                            let t = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                            let now = std::time::Instant::now();
+                            let changed = self.slides.get(&region.key.value()).is_none_or(
+                                |(last, at)| {
+                                    (t - last).abs() >= SLIDE_STEP
+                                        && now.duration_since(*at) >= SLIDE_INTERVAL
+                                },
+                            );
+                            if changed || response.drag_stopped() {
+                                self.slides.insert(region.key.value(), (t, now));
+                                result.hit = Some(Hit::Action(format!("{name}@{t:.3}")));
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             let keyboard_selection = details.is_some() && response.has_focus()
                 && !response.clicked_by(egui::PointerButton::Primary);
             if response.clicked() && (keyboard_selection || pointer.is_none() || under_pointer(&region)) {
                 result.hit = Some(action.clone());
             }
         }
+        self.slides.retain(|id, _| {
+            regions.iter().any(|region| region.slide && region.key.value() == *id)
+        });
         self.scroll.retain(|id, _| {
             regions
                 .iter()
@@ -351,6 +392,7 @@ impl InputState {
                         bounds,
                         clip: clip.clone(),
                         hit: node.hit.as_ref(),
+                        slide: node.slide,
                         hover: node.hover.as_ref(),
                         scroll_end,
                         scroll_scale: scale,

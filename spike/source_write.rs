@@ -52,6 +52,15 @@ pub(super) fn valid_token(token: &str) -> bool {
 }
 
 pub(super) fn rate_limit(plugin: &str, now: Instant) -> io::Result<()> {
+    rate_limit_with(plugin, now, 10)
+}
+
+/// 本机回环动作只在 127.0.0.1 上绕一圈，放宽到每分钟 600 次，拖动滑块和连续点击不会被挡。
+pub(super) fn rate_limit_loopback(plugin: &str, now: Instant) -> io::Result<()> {
+    rate_limit_with(plugin, now, 600)
+}
+
+fn rate_limit_with(plugin: &str, now: Instant, limit: usize) -> io::Result<()> {
     static WRITES: OnceLock<Mutex<BTreeMap<String, VecDeque<Instant>>>> = OnceLock::new();
     let mut all = WRITES.get_or_init(Default::default).lock().map_err(|_| io::Error::other("本机动作限流状态不可用"))?;
     all.retain(|_, times| {
@@ -59,7 +68,7 @@ pub(super) fn rate_limit(plugin: &str, now: Instant) -> io::Result<()> {
         !times.is_empty()
     });
     let times = all.entry(plugin.to_owned()).or_default();
-    if times.len() >= 10 {
+    if times.len() >= limit {
         return Err(io::Error::other("本机动作提交过快"));
     }
     times.push_back(now);
@@ -86,7 +95,7 @@ pub(super) fn execute(
         .set("Accept-Encoding", "identity");
     let authorization = token.map(|value| format!("Bearer {value}"));
     if let Some(value) = &authorization { post = post.set_sensitive("Authorization", value); }
-    rate_limit(plugin, Instant::now())?;
+    rate_limit_loopback(plugin, Instant::now())?;
     check_cancelled(cancelled)?;
     let response = match post.send_string(&request.body.to_string()) {
         Ok(response) => response,

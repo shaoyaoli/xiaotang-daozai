@@ -16,30 +16,61 @@ var GAP_X = 17;
 var GAP_Y = 8;
 var WIDTH = 387;
 
-// 主音量滑块：把 387 宽的轨道切成 20 段，点哪段就把音量设到那一段。
-var ZONES = 20;
-var PAD_TOP = 12;          // 图标区和滑块之间留的空
-var SLIDER_H = 28;         // 命中条高度
+var PAD_TOP = 16;          // 图标区和滑块之间留的空
+var SLIDER_H = 26;         // 滑块命中区高度
 var BAR_H = 8;
-var BAR_Y = PAD_TOP + SLIDER_H / 2;   // 轨道中心（相对 baseY）
+var BASE_Y = 3 * (TILE_H + GAP_Y);            // 216
+var BAR_Y = BASE_Y + PAD_TOP + SLIDER_H / 2;  // 轨道中心
 var BAR_TOP = BAR_Y - BAR_H / 2;
 
+// 服务端返回的 state；没有时返回 null
 function parseState(source) {
     if (!source || source.status !== "ready" || !source.text) return null;
     try {
         var s = JSON.parse(source.text);
-        if (!s || !s.sources) return null;
+        if (!s || !s.sources || typeof s.sources !== "object") return null;
         return s;
     } catch (e) {
         return null;
     }
 }
 
+// 拿不到读取结果时，用上一次动作留下的状态兜底，避免整页退回“全关”。
+function currentState(input) {
+    var s = parseState(input.source);
+    if (s) return s;
+    var saved = input.storage && input.storage.state;
+    if (saved && saved.sources && typeof saved.sources === "object") return saved;
+    return null;
+}
+
+function masterOf(st) {
+    var m = st ? Number(st.master) : 0.8;
+    if (!(m >= 0 && m <= 1)) m = 0.8;
+    return m;
+}
+
+function sourceOn(st, id) {
+    return !!(st && st.sources && st.sources[id] && st.sources[id].on);
+}
+
+function copyState(st) {
+    if (!st) return null;
+    var out = {};
+    for (var k in st) { if (Object.prototype.hasOwnProperty.call(st, k)) out[k] = st[k]; }
+    out.sources = {};
+    for (var id in st.sources) {
+        if (Object.prototype.hasOwnProperty.call(st.sources, id)) {
+            var src = st.sources[id];
+            out.sources[id] = { on: !!src.on, gain: src.gain, label: src.label };
+        }
+    }
+    return out;
+}
+
 function buildCanvas(st) {
     var nodes = [];
-    var connected = !!st;
-    var master = st ? Number(st.master) : 0.8;
-    if (!(master >= 0 && master <= 1)) master = 0.8;
+    var master = masterOf(st);
 
     for (var i = 0; i < SOURCES.length; i++) {
         var id = SOURCES[i][0];
@@ -48,15 +79,14 @@ function buildCanvas(st) {
         var row = Math.floor(i / 2);
         var x = col === 0 ? 0 : TILE_W + GAP_X;
         var y = row * (TILE_H + GAP_Y);
-        var info = st && st.sources[id] ? st.sources[id] : null;
-        var on = !!(info && info.on);
+        var on = sourceOn(st, id);
 
         nodes.push({
             rect: [x, y, TILE_W, TILE_H],
             r: 14,
             fill: on ? "$accent" : "$card",
             hit: { action: "t_" + id },
-            hover: { opacity: on ? 1 : 0.92, lift: 1, hint: label + (on ? " · 点击关闭" : " · 点击开启") }
+            hover: { opacity: on ? 1 : 0.9, lift: 1 }
         });
         nodes.push({
             text: label,
@@ -74,57 +104,37 @@ function buildCanvas(st) {
         });
     }
 
-    var baseY = 3 * (TILE_H + GAP_Y); // 216
-
     // 轨道
-    nodes.push({ rect: [0, baseY + BAR_TOP, WIDTH, BAR_H], r: 4, fill: "$track" });
+    nodes.push({ rect: [0, BAR_TOP, WIDTH, BAR_H], r: 4, fill: "$track" });
     if (master > 0) {
         nodes.push({
-            rect: [0, baseY + BAR_TOP, Math.max(BAR_H, WIDTH * master), BAR_H],
+            rect: [0, BAR_TOP, Math.max(BAR_H, WIDTH * master), BAR_H],
             r: 4,
             fill: "$accent"
         });
     }
     // 滑块头
     nodes.push({
-        circle: [Math.min(WIDTH - 8, Math.max(8, WIDTH * master)), baseY + BAR_Y, 7],
-        fill: connected ? "$text" : "$muted"
+        circle: [Math.min(WIDTH - 8, Math.max(8, WIDTH * master)), BAR_Y, 7],
+        fill: "$text"
+    });
+    // 整条轨道是拖动区：按住拖动会按指针位置发出 master@0.42 这样的动作。
+    nodes.push({
+        rect: [0, BASE_Y + PAD_TOP, WIDTH, SLIDER_H],
+        r: 0,
+        fill: "$track",
+        opacity: 0.01,
+        slide: true,
+        hit: { action: "master" }
     });
 
-    if (connected) {
-        // 透明命中条：点/拖到哪一段就把主音量设到哪一段。
-        var zoneW = WIDTH / ZONES;
-        for (var z = 0; z < ZONES; z++) {
-            nodes.push({
-                rect: [z * zoneW, baseY + PAD_TOP, zoneW, SLIDER_H],
-                r: 0,
-                fill: "$track",
-                opacity: 0.01,
-                hit: { action: "m" + z }
-            });
-        }
-    } else {
-        nodes.push({
-            text: "本机服务未连接：双击 H:\\AmbientAudio\\start-ambient.vbs 后再刷新",
-            at: [0, baseY + PAD_TOP + SLIDER_H + 16],
-            size: 11,
-            color: "$dim",
-            max_width: WIDTH
-        });
-    }
-
-    return {
-        height: baseY + PAD_TOP + SLIDER_H + (connected ? 0 : 26),
-        nodes: nodes
-    };
+    return { height: BASE_Y + PAD_TOP + SLIDER_H, nodes: nodes };
 }
 
 function summaryText(st) {
-    if (!st) return { state: "offline", label: "环境音", summary: "本机混音服务未连接" };
     var on = 0;
     for (var i = 0; i < SOURCES.length; i++) {
-        var id = SOURCES[i][0];
-        if (st.sources[id] && st.sources[id].on) on++;
+        if (sourceOn(st, SOURCES[i][0])) on++;
     }
     return {
         state: on > 0 ? "running" : "paused",
@@ -134,9 +144,9 @@ function summaryText(st) {
 }
 
 function refresh(input) {
-    var st = parseState(input.source);
+    var st = currentState(input);
     var status = summaryText(st);
-    status.tags = st ? ["本机合成", "6 路混音"] : ["未连接"];
+    status.tags = ["本机合成", "6 路混音"];
     return {
         status: status,
         canvas: buildCanvas(st),
@@ -147,28 +157,50 @@ function refresh(input) {
 function action(input) {
     var act = input.action || {};
     var id = act.id || "";
-    var lw = act.lastWrite;
-    var st = (input.storage && input.storage.state) || null;
+    var st = currentState(input);
 
-    if (lw) {
+    if (act.lastWrite) {
         // 写入回执：服务端直接返回最新 state
+        var lw = act.lastWrite;
         if (lw.body && typeof lw.body === "object" && lw.body.sources) {
             st = lw.body;
         }
-        var status = summaryText(st);
-        return { status: status, canvas: buildCanvas(st), storage: { state: st } };
+        return {
+            status: summaryText(st),
+            canvas: buildCanvas(st),
+            storage: { state: st }
+        };
     }
 
-    if (id.charAt(0) === "m" && id.length > 1) {
-        var z = parseInt(id.slice(1), 10);
-        if (!(z >= 0 && z < ZONES)) return { canvas: buildCanvas(st), storage: { state: st } };
-        var gain = z === ZONES - 1 ? 1 : Math.round(((z + 0.5) / ZONES) * 100) / 100;
-        return { request: { key: "master", method: "POST", body: { gain: gain } } };
+    // 滑块拖动：master@0.42
+    var at = id.indexOf("@");
+    if (id.slice(0, at === -1 ? id.length : at) === "master" && at > 0) {
+        var v = parseFloat(id.slice(at + 1));
+        if (!(v >= 0 && v <= 1)) return { canvas: buildCanvas(st), storage: { state: st } };
+        v = Math.round(v * 100) / 100;
+        var next = copyState(st) || { master: v, playing: true, sources: {} };
+        next.master = v;
+        return {
+            status: summaryText(next),
+            canvas: buildCanvas(next),
+            request: { key: "master", method: "POST", body: { gain: v } },
+            storage: { state: next }
+        };
     }
+
     if (id.indexOf("t_") === 0) {
         var sid = id.slice(2);
-        var on = !(st && st.sources && st.sources[sid] && st.sources[sid].on);
-        return { request: { key: "set", method: "POST", body: { id: sid, on: on } } };
+        var on = !sourceOn(st, sid);
+        var after = copyState(st) || { master: 0.8, playing: true, sources: {} };
+        if (!after.sources[sid]) after.sources[sid] = { on: on, gain: 0.75 };
+        after.sources[sid].on = on;
+        return {
+            status: summaryText(after),
+            canvas: buildCanvas(after),
+            request: { key: "set", method: "POST", body: { id: sid, on: on } },
+            storage: { state: after }
+        };
     }
+
     return { canvas: buildCanvas(st), storage: { state: st } };
 }

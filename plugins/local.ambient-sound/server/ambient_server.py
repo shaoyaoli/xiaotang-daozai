@@ -126,6 +126,7 @@ class Engine:
         self.drops = 0
         self.started_at = 0.0
         self.stream_err = ""
+        self.level = 0.0
 
     # ---------- node 子进程 ----------
     def _spawn(self):
@@ -215,7 +216,9 @@ class Engine:
             data = np.concatenate([data, pad], axis=0) if data.shape[0] else pad
         with self.lock:
             master = self.master
-        outdata[:] = np.clip(data * master, -1.0, 1.0)
+        out = np.clip(data * master, -1.0, 1.0)
+        outdata[:] = out
+        self.level = float(np.sqrt(np.mean(out * out))) if out.size else 0.0
 
     # ---------- 查询 / 修改 ----------
     def state(self):
@@ -230,6 +233,7 @@ class Engine:
                 "audio_ok": self.started_at > 0 and (time.monotonic() - self.started_at) < 1.5,
                 "stream_error": self.stream_err,
                 "buffered_frames": self.q_frames,
+                "level": round(self.level, 5),
                 "sources": {
                     k: {
                         "on": self.target[k] > 0.5,
