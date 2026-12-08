@@ -261,6 +261,25 @@ fn loopback_secret(plugin: &str, bearer: bool) -> std::io::Result<Option<String>
         .ok_or_else(|| std::io::Error::other("缺少本机数据源凭据"))
 }
 
+/// 本机读源失败时留一条记录，方便事后定位（不影响主流程）。
+#[cfg(windows)]
+fn log_source_error(plugin: &str, url: &str, err: &dyn std::fmt::Display) {
+    use std::io::Write;
+    let Ok(base) = std::env::var("APPDATA") else { return };
+    let dir = std::path::Path::new(&base).join("Daozai").join("diagnostics");
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let line = format!("{stamp}\t{plugin}\t{url}\t{err}\n");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true).append(true).open(dir.join("plugin-source.log"))
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
 fn default_refresh() -> u32 {
     60
 }
@@ -1437,7 +1456,7 @@ impl Package {
             pinned.validate_canvas(self)?;
             pinned.validate_primary(self, output.status.as_ref())?;
         }
-        if !ready {
+        if !ready && !self.manifest.has_capability("status.canvas") {
             output.status = None;
             output.quota = None;
             output.pinned = None;
@@ -2716,7 +2735,10 @@ impl LocalPlugins {
                             .and_then(|token| source_read::read_http(url, token.as_deref(), &worker_cancelled));
                         match result {
                             Ok(text) => SourceInput::Ready { text },
-                            Err(_) => SourceInput::Offline,
+                            Err(err) => {
+                                log_source_error(&plugin_id, url, &err);
+                                SourceInput::Offline
+                            }
                         }
                     }
                     (None, Some(grant)) => match grant.read(&worker_cancelled) {
@@ -2734,7 +2756,10 @@ impl LocalPlugins {
                     return Err("划词事件已过期".into());
                 }
                 let package = r.package.as_ref().unwrap();
-                if matches!(&call, Call::Refresh)
+                // 画布页面自己会处理读不到的情况（用上次状态继续画），读源离线时不拦它。
+                let canvas_page = package.manifest.has_capability("status.canvas");
+                if !canvas_page
+                    && matches!(&call, Call::Refresh)
                     && package.manifest.is_status_page()
                     && matches!(&source, SourceInput::Offline | SourceInput::OfflineWithReason { .. })
                 {
