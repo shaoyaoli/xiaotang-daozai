@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -48,6 +49,10 @@ HOST_JS = os.path.join(BASE, "scape_host.js")
 SR = 48000
 BLOCK = 480
 BYTES_PER_BLOCK = BLOCK * 2 * 4
+# 队列上限：只留 1.5 秒左右的余量。超了直接丢最旧的块。
+# 之前没有上限，声卡一断（换耳机、独占、休眠）队列就无限长，几分钟吃掉近 1G 内存，
+# 表现就是「没声音、点几下就卡死、服务掉线」。
+MAX_QUEUE_FRAMES = int(SR * 1.5)
 
 SOURCE_IDS = ["rain", "stream", "wind", "waves", "fire", "brown"]
 LABELS = {
@@ -118,6 +123,9 @@ class Engine:
         self.reader = None
         self.alive = False
         self.err = ""
+        self.drops = 0
+        self.started_at = 0.0
+        self.stream_err = ""
 
     # ---------- node 子进程 ----------
     def _spawn(self):
@@ -151,6 +159,11 @@ class Engine:
                     with self.lock:
                         self.q.append(arr)
                         self.q_frames += arr.shape[0]
+                        # 声卡没在取数据时不能让它无限堆积。
+                        while self.q_frames > MAX_QUEUE_FRAMES and len(self.q) > 1:
+                            old = self.q.popleft()
+                            self.q_frames -= old.shape[0]
+                            self.drops += 1
         except Exception as exc:
             self.err = str(exc)
         finally:
@@ -176,6 +189,7 @@ class Engine:
 
     # ---------- 音频回调 ----------
     def callback(self, outdata, frames, time_info, status):
+        self.started_at = time.monotonic()
         need = frames
         pieces = []
         with self.lock:
@@ -212,6 +226,9 @@ class Engine:
                 "master": round(self.master, 2),
                 "alive": self.alive,
                 "underruns": self.underruns,
+                "drops": self.drops,
+                "audio_ok": self.started_at > 0 and (time.monotonic() - self.started_at) < 1.5,
+                "stream_error": self.stream_err,
                 "buffered_frames": self.q_frames,
                 "sources": {
                     k: {
@@ -243,6 +260,9 @@ class Engine:
                 self.gain[sid] = float(np.clip(gain, 0.0, 1.0))
             if on is not None:
                 self.target[sid] = 1.0 if on else 0.0
+                if on:
+                    # 打开任意一路就恢复播放：界面不再有单独的播放/暂停按钮。
+                    self.playing = True
         self._push_levels()
         return True
 
@@ -263,17 +283,30 @@ class Engine:
         if not self.node_path:
             raise RuntimeError("没找到 node.exe")
         self._spawn()
-        self.stream = sd.OutputStream(
-            samplerate=SR,
-            channels=2,
-            dtype="float32",
-            blocksize=BLOCK * 2,
-            callback=self.callback,
-        )
-        self.stream.start()
         self._push_levels()
+        self.open_stream()
 
-    def stop(self):
+    def open_stream(self):
+        """打开（或重开）声卡输出。设备被拔、独占、休眠后 stream 会静默死掉，靠看门狗重开。"""
+        if sd is None:
+            return
+        self.close_stream()
+        try:
+            self.stream = sd.OutputStream(
+                samplerate=SR,
+                channels=2,
+                dtype="float32",
+                blocksize=BLOCK * 2,
+                callback=self.callback,
+            )
+            self.stream.start()
+            self.started_at = time.monotonic()
+            self.stream_err = ""
+        except Exception as exc:  # 设备暂时不可用：留着服务，等下一次重试
+            self.stream = None
+            self.stream_err = str(exc)
+
+    def close_stream(self):
         if self.stream is not None:
             try:
                 self.stream.stop()
@@ -281,6 +314,27 @@ class Engine:
             except Exception:
                 pass
             self.stream = None
+
+    def stalled(self):
+        """声卡回调超过 1.2 秒没来，认为输出流已经死了。"""
+        return self.stream is None or (self.started_at > 0 and time.monotonic() - self.started_at > 1.2)
+
+    def watchdog(self, stop):
+        while not stop.is_set():
+            stop.wait(1.0)
+            if stop.is_set():
+                break
+            try:
+                if self.stream is None or self.stalled():
+                    self.open_stream()
+                if self.proc is None or self.proc.poll() is not None:
+                    self._spawn()
+                    self._push_levels()
+            except Exception as exc:
+                self.err = str(exc)
+
+    def stop(self):
+        self.close_stream()
         if self.proc and self.proc.poll() is None:
             try:
                 self._send({"quit": True})
@@ -382,8 +436,16 @@ def main():
         return 3
 
     ENGINE = Engine(scape, node)
-    ENGINE.start()
+    try:
+        ENGINE.start()
+    except Exception as exc:
+        # 声卡暂时不可用也要把 HTTP 服务撑起来，看门狗会一直重试。
+        print("启动音频失败:", exc, file=sys.stderr)
+        ENGINE.err = str(exc)
+    stop = threading.Event()
+    threading.Thread(target=ENGINE.watchdog, args=(stop,), daemon=True).start()
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
+    httpd.daemon_threads = True
     print(f"ambient server on http://{args.host}:{args.port}", flush=True)
     print(f"scape: {scape}", flush=True)
     print(f"node:  {node}", flush=True)
@@ -392,6 +454,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         ENGINE.stop()
 
 

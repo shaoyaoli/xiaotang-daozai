@@ -4728,10 +4728,16 @@ impl App {
             self.page_height.pos - 7.2
         };
         // 图标和页码点共用底部一行，按可见页面的数量整体居中。
-        let dots_width = pages.iter().copied().map(dot_width).sum::<f32>() * dot_scale
-            + gap * (pages.len() - 1) as f32;
+        // 显示图标时不再画那排页码点，底栏只留图标。
+        let dots_width = if shortcuts {
+            0.0
+        } else {
+            pages.iter().copied().map(dot_width).sum::<f32>() * dot_scale
+                + gap * (pages.len() - 1) as f32
+        };
         let shortcut_slot = 26.0;
-        let group_gap = 14.0;
+        // 图标后面没有页码点了，不再留图标组与页码点之间的空隙，整排图标居中。
+        let group_gap = if shortcuts { 0.0 } else { 14.0 };
         let shortcut_width = if shortcuts { shortcut_slot * pages.len() as f32 + group_gap } else { 0.0 };
         let mut x = (PW - dots_width - shortcut_width) / 2.0;
         let mut clicked = None;
@@ -4783,24 +4789,25 @@ impl App {
                 if button.clicked() { clicked = Some(page); }
                 x += shortcut_slot;
             }
-            row.seg((x + group_gap / 2.0, dot_y - 6.0), (x + group_gap / 2.0, dot_y + 6.0), 1.0, Color32::from_gray(55));
             x += group_gap;
         }
-        for &i in pages {
-            let w = dot_width(i).max(3.0) * dot_scale;
-            let on = anim::remap(w, 4.0 * dot_scale, 16.0 * dot_scale);
-            let col = paint::mix(Color32::from_rgb(92, 92, 96), theme::WHITE, on);
-            c.fill(x, dot_y - dot_size / 2.0, w, dot_size, dot_size / 2.0, col);
-            let extra = gap / 2.0;
-            let hr = c.hit(x - extra, dot_y - 6.0, w + gap, 12.0, ("dot", i));
-            hr.clone().on_hover_text(self.navigation_page_name(i));
-            if hr.hovered() && i != self.page {
-                c.fill(x - 1.0, dot_y - dot_size / 2.0 - 1.0, w + 2.0, dot_size + 2.0, 3.0, Color32::from_white_alpha(28));
+        if !shortcuts {
+            for &i in pages {
+                let w = dot_width(i).max(3.0) * dot_scale;
+                let on = anim::remap(w, 4.0 * dot_scale, 16.0 * dot_scale);
+                let col = paint::mix(Color32::from_rgb(92, 92, 96), theme::WHITE, on);
+                c.fill(x, dot_y - dot_size / 2.0, w, dot_size, dot_size / 2.0, col);
+                let extra = gap / 2.0;
+                let hr = c.hit(x - extra, dot_y - 6.0, w + gap, 12.0, ("dot", i));
+                hr.clone().on_hover_text(self.navigation_page_name(i));
+                if hr.hovered() && i != self.page {
+                    c.fill(x - 1.0, dot_y - dot_size / 2.0 - 1.0, w + 2.0, dot_size + 2.0, 3.0, Color32::from_white_alpha(28));
+                }
+                if hr.clicked() {
+                    clicked = Some(i);
+                }
+                x += w + gap;
             }
-            if hr.clicked() {
-                clicked = Some(i);
-            }
-            x += w + gap;
         }
         if let Some(i) = clicked {
             let dir = if all_pages.iter().position(|&page|page==i).is_some_and(|index|index>current) {1.0}else{-1.0};

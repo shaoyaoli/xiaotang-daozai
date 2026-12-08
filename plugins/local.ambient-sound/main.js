@@ -14,6 +14,15 @@ var TILE_W = 185;
 var TILE_H = 64;
 var GAP_X = 17;
 var GAP_Y = 8;
+var WIDTH = 387;
+
+// 主音量滑块：把 387 宽的轨道切成 20 段，点哪段就把音量设到那一段。
+var ZONES = 20;
+var PAD_TOP = 12;          // 图标区和滑块之间留的空
+var SLIDER_H = 28;         // 命中条高度
+var BAR_H = 8;
+var BAR_Y = PAD_TOP + SLIDER_H / 2;   // 轨道中心（相对 baseY）
+var BAR_TOP = BAR_Y - BAR_H / 2;
 
 function parseState(source) {
     if (!source || source.status !== "ready" || !source.text) return null;
@@ -30,8 +39,7 @@ function buildCanvas(st) {
     var nodes = [];
     var connected = !!st;
     var master = st ? Number(st.master) : 0.8;
-    var playing = st ? !!st.playing : false;
-    var onCount = 0;
+    if (!(master >= 0 && master <= 1)) master = 0.8;
 
     for (var i = 0; i < SOURCES.length; i++) {
         var id = SOURCES[i][0];
@@ -42,8 +50,6 @@ function buildCanvas(st) {
         var y = row * (TILE_H + GAP_Y);
         var info = st && st.sources[id] ? st.sources[id] : null;
         var on = !!(info && info.on);
-        if (on) onCount++;
-        var gain = info ? Number(info.gain) : 0.7;
 
         nodes.push({
             rect: [x, y, TILE_W, TILE_H],
@@ -53,89 +59,64 @@ function buildCanvas(st) {
             hover: { opacity: on ? 1 : 0.92, lift: 1, hint: label + (on ? " · 点击关闭" : " · 点击开启") }
         });
         nodes.push({
-            text: connected ? label : label,
-            at: [x + 16, y + 27],
+            text: label,
+            at: [x + 16, y + 40],
             size: 15,
             weight: 600,
             color: on ? "$bg" : "$text"
         });
         nodes.push({
-            text: connected ? (on ? "开" : "关") : "—",
-            at: [x + TILE_W - 16, y + 27],
+            text: on ? "开" : "关",
+            at: [x + TILE_W - 16, y + 40],
             size: 13,
             align: "right",
             color: on ? "$bg" : "$muted"
         });
-        nodes.push({
-            text: connected ? Math.round(gain * 100) + "%" : "未连接",
-            at: [x + 16, y + 48],
-            size: 11,
-            color: on ? "$bg" : "$dim"
-        });
     }
 
-    var baseY = 3 * (TILE_H + GAP_Y) + 12; // 228
+    var baseY = 3 * (TILE_H + GAP_Y); // 216
 
+    // 轨道
+    nodes.push({ rect: [0, baseY + BAR_TOP, WIDTH, BAR_H], r: 4, fill: "$track" });
+    if (master > 0) {
+        nodes.push({
+            rect: [0, baseY + BAR_TOP, Math.max(BAR_H, WIDTH * master), BAR_H],
+            r: 4,
+            fill: "$accent"
+        });
+    }
+    // 滑块头
     nodes.push({
-        text: "主音量 " + (connected ? Math.round(master * 100) + "%" : "--"),
-        at: [0, baseY + 12],
-        size: 13,
-        color: "$muted"
+        circle: [Math.min(WIDTH - 8, Math.max(8, WIDTH * master)), baseY + BAR_Y, 7],
+        fill: connected ? "$text" : "$muted"
     });
+
     if (connected) {
-        nodes.push({
-            text: playing ? "播放中" : "已暂停",
-            at: [387, baseY + 12],
-            size: 12,
-            align: "right",
-            color: playing ? "$accent" : "$dim"
-        });
-    }
-    nodes.push({ rect: [0, baseY + 20, 387, 10], r: 5, fill: "$track" });
-    nodes.push({
-        rect: [0, baseY + 20, Math.max(connected ? 6 : 6, 387 * master), 10],
-        r: 5,
-        fill: "$accent"
-    });
-
-    var by = baseY + 44; // 272
-    var buttons = [
-        { x: 0, w: 86, label: "音量 -10%", action: "vol_down" },
-        { x: 96, w: 186, label: playing ? "暂停" : "播放", action: "play_pause" },
-        { x: 293, w: 94, label: "音量 +10%", action: "vol_up" }
-    ];
-    for (var b = 0; b < buttons.length; b++) {
-        var btn = buttons[b];
-        nodes.push({
-            rect: [btn.x, by, btn.w, 34],
-            r: 12,
-            fill: "$card",
-            hit: { action: btn.action },
-            hover: { opacity: 0.86, hint: btn.label }
-        });
-        nodes.push({
-            text: btn.label,
-            at: [btn.x + btn.w / 2, by + 22],
-            size: 12,
-            align: "center",
-            color: "$text"
-        });
-    }
-
-    var height = by + 34;
-
-    if (!connected) {
+        // 透明命中条：点/拖到哪一段就把主音量设到哪一段。
+        var zoneW = WIDTH / ZONES;
+        for (var z = 0; z < ZONES; z++) {
+            nodes.push({
+                rect: [z * zoneW, baseY + PAD_TOP, zoneW, SLIDER_H],
+                r: 0,
+                fill: "$track",
+                opacity: 0.01,
+                hit: { action: "m" + z }
+            });
+        }
+    } else {
         nodes.push({
             text: "本机服务未连接：双击 H:\\AmbientAudio\\start-ambient.vbs 后再刷新",
-            at: [0, height + 20],
+            at: [0, baseY + PAD_TOP + SLIDER_H + 16],
             size: 11,
             color: "$dim",
-            max_width: 387
+            max_width: WIDTH
         });
-        height += 26;
     }
 
-    return { height: Math.min(360, height), nodes: nodes };
+    return {
+        height: baseY + PAD_TOP + SLIDER_H + (connected ? 0 : 26),
+        nodes: nodes
+    };
 }
 
 function summaryText(st) {
@@ -146,9 +127,9 @@ function summaryText(st) {
         if (st.sources[id] && st.sources[id].on) on++;
     }
     return {
-        state: st.playing ? "running" : "paused",
+        state: on > 0 ? "running" : "paused",
         label: "环境音",
-        summary: on + " 路声音 · 主音量 " + Math.round(Number(st.master) * 100) + "%"
+        summary: on > 0 ? on + " 路声音" : "全部关闭"
     };
 }
 
@@ -178,14 +159,11 @@ function action(input) {
         return { status: status, canvas: buildCanvas(st), storage: { state: st } };
     }
 
-    if (id === "play_pause") {
-        return { request: { key: "play", method: "POST", body: { playing: !(st && st.playing) } } };
-    }
-    if (id === "vol_up" || id === "vol_down") {
-        var m = st ? Number(st.master) : 0.8;
-        m = m + (id === "vol_up" ? 0.1 : -0.1);
-        m = Math.min(1, Math.max(0, m));
-        return { request: { key: "master", method: "POST", body: { gain: Math.round(m * 100) / 100 } } };
+    if (id.charAt(0) === "m" && id.length > 1) {
+        var z = parseInt(id.slice(1), 10);
+        if (!(z >= 0 && z < ZONES)) return { canvas: buildCanvas(st), storage: { state: st } };
+        var gain = z === ZONES - 1 ? 1 : Math.round(((z + 0.5) / ZONES) * 100) / 100;
+        return { request: { key: "master", method: "POST", body: { gain: gain } } };
     }
     if (id.indexOf("t_") === 0) {
         var sid = id.slice(2);
