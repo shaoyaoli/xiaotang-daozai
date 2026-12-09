@@ -5,13 +5,16 @@ var WIDTH = 387;
 var VIEW = 356;
 var PAD = 10;
 var INNER = 18;
+var CELL = 117;
+var GAP = 8;
+var TILE_H = 60;
 var EASE = { ms: 200, ease: "spring" };
 var SLIDE_MS = 240;
 var PENDING_MS = 5000;
-var SCENE_GLOW_MS = 2200;
+var FLASH_MS = 2600;
 
-// 灯带 9 档动态效果，顺序按米家灯带的出厂效果表（0 为常亮）。
-var MODES = ["常亮", "彩虹", "极光", "波浪", "光谱", "火焰", "彗星", "循环", "块状"];
+// 灯带 9 档动态效果（0 为常亮），名称取自官方效果表。
+var MODES = ["常亮", "彩虹", "极光", "波浪", "光谱", "篝火", "流星", "循环", "积木块"];
 var SWATCHES = [
     ["#FF7A45", 0xFF7A45], ["#FFC239", 0xFFC239], ["#FFE9C0", 0xFFE9C0], ["#FFFFFF", 0xFFFFFF],
     ["#6BD5FF", 0x6BD5FF], ["#57D6A0", 0x57D6A0], ["#A97BFF", 0xA97BFF], ["#FF6FA5", 0xFF6FA5]
@@ -196,7 +199,7 @@ function qrNodes(login, nodes) {
 }
 
 // ---------------------------------------------------------------- 画布
-function buildCanvas(st) {
+function buildCanvas(st, meta, now) {
     if (st && st.logged_in === false) {
         var qr = [];
         qrNodes(st.login || {}, qr);
@@ -205,7 +208,7 @@ function buildCanvas(st) {
     if (!st) return { height: 48, nodes: [] };
 
     var nodes = [];
-    var y = sceneGrid(st, 0, nodes);
+    var y = sceneGrid(st, meta, now, 0, nodes);
     var devices = orderDevices(st.devices);
     var strip = pickStrip(devices);
 
@@ -227,14 +230,13 @@ function buildCanvas(st) {
     for (var j = 0; j < devices.length; j++) {
         if (!used[devices[j].did]) rest.push({ device: devices[j], index: j });
     }
-    // 台灯排第一位、双控排第二位，两个并排；灯组紧跟其后。
     rest.sort(function (a, b) {
         var ra = tileRank(a.device);
         var rb = tileRank(b.device);
         if (ra !== rb) return ra - rb;
         return a.index - b.index;
     });
-    y = tileGrid(rest, y, nodes);
+    y = deviceArea(rest, y, nodes);
 
     return {
         height: VIEW,
@@ -246,32 +248,37 @@ function buildCanvas(st) {
     };
 }
 
-function sceneGrid(st, y, nodes) {
+function sceneGrid(st, meta, now, y, nodes) {
     var scenes = st.scenes || [];
     if (!scenes.length) return y;
     var w = 86;
     var step = 93;
+    var flash = meta && meta.scene;
+    var live = flash && now - flash.t < FLASH_MS;
     for (var i = 0; i < scenes.length && i < 8; i++) {
         var scene = scenes[i];
         var x = PAD + (i % 4) * step;
         var top = y + Math.floor(i / 4) * 31;
+        var hitNow = !!live && flash.id === scene.id;
         nodes.push({
             id: "sc" + i, rect: [x, top, w, 26], r: 13,
-            fill: "$card", animate: EASE, hover: { lift: 1 },
+            fill: hitNow ? "$accent" : "$card", animate: { ms: 180, ease: "spring" },
+            glow: hitNow ? true : undefined, hover: { lift: 1 },
             hit: { action: "s_" + scene.id }
         });
         nodes.push({
             text: scene.name || "场景", at: [x + w / 2, top + 17], size: 11,
-            align: "center", color: "$muted", max_width: w - 10
+            align: "center", weight: hitNow ? 600 : 400,
+            color: hitNow ? "$bg" : "$muted", max_width: w - 10
         });
     }
     var rows = Math.ceil(Math.min(scenes.length, 8) / 4);
     return y + rows * 26 + (rows - 1) * 5 + 12;
 }
 
-// 灯带：亮度、颜色、9 档效果、声光律动与灵敏度，都是灯带真实支持的参数。
+// 灯带：亮度、颜色、9 档效果、声光律动与灵敏度，全部是灯带真实支持的参数。
 function stripPanel(device, y, nodes) {
-    var h = 212;
+    var h = 214;
     var x = PAD;
     var w = WIDTH - PAD * 2;
     var on = isOn(device);
@@ -283,41 +290,42 @@ function stripPanel(device, y, nodes) {
 
     nodes.push({ id: "sp", rect: [x, y, w, h], r: 22, fill: "$card", animate: EASE });
     nodes.push({ text: device.name || "灯带", at: [x + INNER, y + 24], size: 12,
-        color: on ? "$text" : "$muted", max_width: 160 });
+        color: on ? "$text" : "$muted", max_width: 150 });
+    nodes.push({ text: pct + "%", at: [x + w - INNER - 48, y + 24], size: 10,
+        align: "right", color: "$dim" });
     powerPill(nodes, "spw", x + w - INNER - 36, y + 12, on, "p1");
 
-    nodes.push({ text: "亮度", at: [x + INNER, y + 44], size: 9, color: "$dim" });
     nodes.push({
-        id: "sb", rect: [x + INNER, y + 47, w - INNER * 2, 12], r: 6,
+        id: "sb", rect: [x + INNER, y + 38, w - INNER * 2, 20], r: 10,
         fill: "#00000000", slide: true, value: clamp(pct / 100, 0, 1),
         hit: { action: "b1" }
     });
 
-    nodes.push({ text: "颜色", at: [x + INNER, y + 76], size: 9, color: "$dim" });
-    var cy = y + 95;
+    nodes.push({ text: "颜色", at: [x + INNER, y + 78], size: 9, color: "$dim" });
+    var cy = y + 98;
     for (var s = 0; s < SWATCHES.length; s++) {
         var cx = x + INNER + 15 + s * 40;
         var picked = color >= 0 && colorDistance(color, SWATCHES[s][1]) < 90;
         nodes.push({ id: "cw" + s, circle: [cx, cy, 15], fill: SWATCHES[s][0],
-            stroke: picked ? "$text" : "#00000000", width: picked ? 2 : 0,
+            stroke: picked ? "$text" : "#00000000", width: picked ? 2.5 : 0,
             animate: EASE, hover: { lift: 1.5 }, hit: { action: "c" + s } });
     }
 
-    var rowY = y + 120;
-    nodes.push({ id: "srh", rect: [x + INNER, rowY, 104, 26], r: 13,
-        fill: rhythm ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
-        hit: { action: "r1" } });
-    nodes.push({ text: "声光律动", at: [x + INNER + 52, rowY + 17], size: 11,
-        align: "center", color: rhythm ? "$bg" : "$muted" });
+    var rowY = y + 122;
+    nodes.push({ id: "srh", rect: [x + INNER, rowY, 104, 28], r: 14,
+        fill: rhythm ? "$accent" : "$track", animate: EASE,
+        glow: rhythm ? true : undefined, hover: { lift: 1 }, hit: { action: "r1" } });
+    nodes.push({ text: "声光律动", at: [x + INNER + 52, rowY + 18], size: 11,
+        weight: rhythm ? 600 : 400, align: "center", color: rhythm ? "$bg" : "$muted" });
 
     var sensLabels = ["低", "中", "高"];
     for (var k = 0; k < 3; k++) {
         var sx = x + INNER + 112 + k * 56;
         var act = rhythm && Math.round(sens) === k;
-        nodes.push({ id: "qs" + k, rect: [sx, rowY, 50, 26], r: 13,
+        nodes.push({ id: "qs" + k, rect: [sx, rowY, 50, 28], r: 14,
             fill: act ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
             hit: { action: "q" + (k + 1) } });
-        nodes.push({ text: sensLabels[k], at: [sx + 25, rowY + 17], size: 11,
+        nodes.push({ text: sensLabels[k], at: [sx + 25, rowY + 18], size: 11,
             align: "center", color: act ? "$bg" : (rhythm ? "$muted" : "$dim") });
     }
 
@@ -325,13 +333,14 @@ function stripPanel(device, y, nodes) {
         var col = m % 5;
         var row = Math.floor(m / 5);
         var mx = x + INNER + col * 67;
-        var my = y + 154 + row * 30;
+        var my = y + 158 + row * 30;
         var chosen = Math.round(mode) === m;
         nodes.push({ id: "md" + m, rect: [mx, my, 62, 24], r: 12,
             fill: chosen ? "$accent" : "$track", opacity: on ? 1 : 0.6,
             animate: EASE, hover: { lift: 1 }, hit: { action: "m" + m } });
         nodes.push({ text: MODES[m], at: [mx + 31, my + 16], size: 10,
-            align: "center", color: chosen ? "$bg" : "$muted", max_width: 58 });
+            weight: chosen ? 600 : 400, align: "center",
+            color: chosen ? "$bg" : "$muted", max_width: 58 });
     }
     return y + h + 12;
 }
@@ -351,9 +360,7 @@ function acCard(device, y, nodes) {
     if (!(temp >= 16)) temp = 26;
 
     nodes.push({ id: "ac", rect: [x, y, w, h], r: 22, fill: "$card", animate: EASE });
-    if (on) {
-        nodes.push({ id: "act", rect: [x, y, w, h], r: 22, fill: "$accent", opacity: 0.14, animate: EASE });
-    }
+    if (on) nodes.push({ id: "act", rect: [x, y, w, h], r: 22, fill: "$accent", opacity: 0.14, animate: EASE });
     nodes.push({ text: device.name || "空调", at: [x + INNER, y + 22], size: 11, color: "$muted", max_width: 130 });
     nodes.push({ text: Math.round(temp) + "°", at: [x + INNER, y + 52], size: 24, weight: 600,
         color: on ? "$text" : "$dim" });
@@ -364,75 +371,130 @@ function acCard(device, y, nodes) {
     return y + h + 12;
 }
 
-function tileGrid(items, y, nodes) {
-    var cols = 3;
-    var w = 117;
-    var gap = 8;
-    var h = 50;
+// 第一排：台灯占两格、双控占一格，两者并排；其余设备三列铺开。
+function deviceArea(items, y, nodes) {
+    var lamp = null;
+    var gang = null;
+    var singles = [];
     for (var i = 0; i < items.length; i++) {
-        var x = PAD + (i % cols) * (w + gap);
-        var top = y + Math.floor(i / cols) * (h + 6);
-        tile(items[i].device, items[i].index, x, top, w, h, nodes);
+        var d = items[i].device;
+        if (!lamp && hasCap(d, "color_temp")) { lamp = items[i]; continue; }
+        if (!gang && gangCount(d) > 1) { gang = items[i]; continue; }
+        singles.push(items[i]);
     }
-    var rows = Math.ceil(items.length / cols);
-    if (!rows) return y;
-    return y + rows * h + (rows - 1) * 6 + 4;
+
+    var cursor = PAD;
+    var rowUsed = false;
+    if (lamp) {
+        lampCard(lamp.device, lamp.index, PAD, y, CELL * 2 + GAP, TILE_H, nodes);
+        cursor = PAD + CELL * 2 + GAP + GAP;
+        rowUsed = true;
+    }
+    if (gang) {
+        gangCard(gang.device, gang.index, cursor, y, WIDTH - PAD - cursor, TILE_H, nodes);
+        rowUsed = true;
+    }
+    var top = rowUsed ? y + TILE_H + 6 : y;
+
+    var col = 0;
+    for (var s = 0; s < singles.length; s++) {
+        tile(singles[s].device, singles[s].index, PAD + col * (CELL + GAP), top, CELL, TILE_H, nodes);
+        col++;
+        if (col === 3) { col = 0; top += TILE_H + 6; }
+    }
+    if (col !== 0) top += TILE_H + 6;
+    return top;
+}
+
+// 台灯：亮度 + 色温两条滑块，右侧标实时值。
+function lampCard(device, idx, x, y, w, h, nodes) {
+    var online = device.online !== false;
+    var on = isOn(device);
+    var pct = brightnessOf(device);
+    var temp = tempOf(device);
+    var ratio = clamp((temp - TEMP_MIN) / (TEMP_MAX - TEMP_MIN), 0, 1);
+
+    nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 18, fill: "$card",
+        animate: EASE, opacity: online ? 1 : 0.55 });
+    if (on && online) nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 18, fill: "$accent", opacity: 0.14, animate: EASE });
+    nodes.push({ text: device.name || "台灯", at: [x + 14, y + 17], size: 11, weight: 500,
+        color: on && online ? "$text" : "$muted", max_width: w - 60 });
+
+    nodes.push({ text: "亮度", at: [x + 14, y + 38], size: 9, color: "$dim" });
+    nodes.push({ text: pct + "%", at: [x + w - 14, y + 38], size: 9, align: "right", color: "$muted" });
+    nodes.push({
+        id: "tb" + idx, rect: [x + 52, y + 22, w - 52 - 44, 20], r: 10,
+        fill: "#00000000", slide: true, value: clamp(pct / 100, 0, 1),
+        hit: online ? { action: "b2" } : undefined
+    });
+
+    nodes.push({ text: "色温", at: [x + 14, y + 54], size: 9, color: "$dim" });
+    nodes.push({ text: temp + "K", at: [x + w - 14, y + 54], size: 9, align: "right", color: "$muted" });
+    nodes.push({
+        id: "tt" + idx, rect: [x + 52, y + 38, w - 52 - 44, 20], r: 10,
+        fill: "#00000000", slide: true, value: ratio,
+        hit: online ? { action: "c2" } : undefined
+    });
+}
+
+// 双控开关：两条独立分路。
+function gangCard(device, idx, x, y, w, h, nodes) {
+    var online = device.online !== false;
+    var gangs = gangCount(device);
+    var anyOn = false;
+    for (var g = 0; g < gangs; g++) {
+        if (device.values && device.values[g === 0 ? "on" : "on_" + (g + 1)]) anyOn = true;
+    }
+    nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 18, fill: "$card", animate: EASE,
+        opacity: online ? 1 : 0.55 });
+    if (anyOn && online) nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 18, fill: "$accent", opacity: 0.14, animate: EASE });
+    nodes.push({ text: device.name || "开关", at: [x + 14, y + 18], size: 11, weight: 500,
+        color: anyOn && online ? "$text" : "$muted", max_width: w - 28 });
+
+    var pw = Math.floor((w - 28 - 8 * (gangs - 1)) / gangs);
+    for (var k = 0; k < gangs; k++) {
+        var alias = k === 0 ? "on" : "on_" + (k + 1);
+        var gOn = !!(device.values && device.values[alias]);
+        var bx = x + 14 + k * (pw + 8);
+        nodes.push({
+            id: "g" + idx + k, rect: [bx, y + 30, pw, 20], r: 10,
+            fill: gOn && online ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
+            hit: online ? { action: "g" + idx + (k === 0 ? "a" : "b") } : undefined
+        });
+        nodes.push({ text: k === 0 ? "一路" : "二路", at: [bx + pw / 2, y + 44], size: 9,
+            align: "center", color: gOn && online ? "$bg" : "$dim" });
+    }
 }
 
 function tile(device, idx, x, y, w, h, nodes) {
     var online = device.online !== false;
-    var gangs = gangCount(device);
-    var lamp = hasCap(device, "color_temp");
+    var group = isGroup(device);
     var anyOn = isOn(device);
-    for (var g = 0; g < gangs; g++) {
-        if (device.values && device.values[g === 0 ? "on" : "on_" + (g + 1)]) anyOn = true;
-    }
 
-    var card = { id: "t" + idx, rect: [x, y, w, h], r: 18, fill: "$card", animate: EASE,
-        opacity: online ? 1 : 0.55, hover: { lift: 1.5 } };
-    if (online && gangs === 1) card.hit = { action: "t" + idx };
-    nodes.push(card);
-    if (anyOn && online) {
-        nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 18, fill: "$accent", opacity: 0.16, animate: EASE });
-    }
-    nodes.push({ text: device.name || "设备", at: [x + 12, y + 19], size: 11,
-        color: anyOn && online ? "$text" : "$muted", max_width: lamp ? w - 24 : w - 52 });
+    nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 18, fill: "$card", animate: EASE,
+        opacity: online ? 1 : 0.55, hover: { lift: 1.5 },
+        hit: online && !group ? { action: "t" + idx } : undefined });
+    if (anyOn && online) nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 18, fill: "$accent", opacity: 0.16, animate: EASE });
+    nodes.push({ text: device.name || "设备", at: [x + 12, y + 20], size: 11, weight: 500,
+        color: anyOn && online ? "$text" : "$muted", max_width: group ? w - 46 : w - 52 });
 
-    if (lamp) {
-        // 台灯：一条亮度、一条冷暖，就在卡片里，和双控开关并排。
+    if (group) {
+        // 灯组：整组亮度一条滑块。
+        var gpct = brightnessOf(device);
+        nodes.push({ text: gpct + "%", at: [x + w - 12, y + 20], size: 9, align: "right", color: "$dim" });
         nodes.push({
-            id: "tb" + idx, rect: [x + 12, y + 22, w - 24, 10], r: 5,
-            fill: "#00000000", slide: true, value: clamp(brightnessOf(device) / 100, 0, 1),
-            hit: online ? { action: "b2" } : undefined
-        });
-        nodes.push({
-            id: "tt" + idx, rect: [x + 12, y + 36, w - 24, 10], r: 5,
-            fill: "#00000000", slide: true,
-            value: clamp((tempOf(device) - TEMP_MIN) / (TEMP_MAX - TEMP_MIN), 0, 1),
-            hit: online ? { action: "c2" } : undefined
+            id: "lb" + idx, rect: [x + 12, y + 32, w - 24, 20], r: 10,
+            fill: "#00000000", slide: true, value: clamp(gpct / 100, 0, 1),
+            hit: online ? { action: "lb" + idx } : undefined
         });
         return;
     }
 
-    if (gangs > 1) {
-        var pw = Math.floor((w - 24 - 6 * (gangs - 1)) / gangs);
-        for (var k = 0; k < gangs; k++) {
-            var alias = k === 0 ? "on" : "on_" + (k + 1);
-            var gOn = !!(device.values && device.values[alias]);
-            nodes.push({
-                id: "g" + idx + k, rect: [x + 12 + k * (pw + 6), y + 26, pw, 14], r: 7,
-                fill: gOn && online ? "$accent" : "$track", animate: EASE,
-                hit: online ? { action: "g" + idx + (k === 0 ? "a" : "b") } : undefined
-            });
-        }
-        return;
-    }
-
-    var sx = x + w - 42;
-    var sy = y + 26;
-    nodes.push({ id: "sw" + idx, rect: [sx, sy, 30, 16], r: 8,
+    var sx = x + w - 44;
+    var sy = y + 32;
+    nodes.push({ id: "sw" + idx, rect: [sx, sy, 32, 20], r: 10,
         fill: anyOn && online ? "$accent" : "$track", animate: EASE });
-    nodes.push({ id: "kn" + idx, circle: [anyOn && online ? sx + 22 : sx + 8, sy + 8, 6],
+    nodes.push({ id: "kn" + idx, circle: [anyOn && online ? sx + 22 : sx + 10, sy + 10, 7],
         fill: "$bg", animate: EASE });
 }
 
@@ -487,13 +549,18 @@ function summary(st) {
 }
 
 function reply(input, st, extra) {
+    var old = input.storage || {};
+    var meta = old.meta || {};
     var storage = {
         state: st,
-        meta: (input.storage && input.storage.meta) || {},
-        pending: (input.storage && input.storage.pending) || {}
+        meta: meta,
+        pending: (extra && extra.pending !== undefined) ? extra.pending : (old.pending || {})
     };
-    if (extra && extra.pending !== undefined) storage.pending = extra.pending;
-    var out = { status: summary(st), canvas: buildCanvas(st), storage: storage };
+    var out = {
+        status: summary(st),
+        canvas: buildCanvas(st, meta, Date.now()),
+        storage: storage
+    };
     if (extra && extra.request) out.request = extra.request;
     return out;
 }
@@ -508,6 +575,7 @@ function action(input) {
     var now = Date.now();
     var st = currentState(input);
     var pending = (input.storage && input.storage.pending) || {};
+    var meta = (input.storage && input.storage.meta) || {};
     if (!st) return reply(input, st);
     if (act.lastWrite) return reply(input, st);
 
@@ -518,23 +586,21 @@ function action(input) {
         if (devices[a].kind === "ac" && devices[a].online) { ac = devices[a]; break; }
     }
 
-    function send(device, set, key) {
-        return reply(input, st, {
-            pending: pending,
-            request: { key: key || "control", method: "POST", body: { did: device.did, model: device.model, set: set } }
-        });
-    }
-    function commit(device, changes) {
-        for (var key in changes) {
-            if (Object.prototype.hasOwnProperty.call(changes, key)) setValue(st, device.did, key, changes[key]);
+    function commit(device, changes, key) {
+        for (var ck in changes) {
+            if (Object.prototype.hasOwnProperty.call(changes, ck)) setValue(st, device.did, ck, changes[ck]);
         }
         markPending(pending, device.did, changes, now);
-        return send(device, changes);
+        return reply(input, st, {
+            pending: pending,
+            request: { key: key || "control", method: "POST", body: { did: device.did, model: device.model, set: changes } }
+        });
     }
 
     // 场景
     if (id.indexOf("s_") === 0) {
         var sid = id.slice(2);
+        meta.scene = { id: sid, t: now };
         var scene = null;
         for (var si = 0; si < (st.scenes || []).length; si++) {
             if (st.scenes[si].id === sid) { scene = st.scenes[si]; break; }
@@ -586,37 +652,36 @@ function action(input) {
         return commit(ac, { target_temp: t });
     }
 
-    // 滑块：b1 灯带亮度、b2 台灯亮度、c2 台灯冷暖
-    if (id.charAt(0) === "b" || (id.charAt(0) === "c" && id.indexOf("@") > 0)) {
+    // 滑块：b1 灯带亮度、b2 台灯亮度、c2 台灯色温、lb<idx> 灯组亮度
+    if (id.indexOf("@") > 0) {
         var at = id.indexOf("@");
-        if (at < 0) return reply(input, st);
+        var slot = id.slice(0, at);
         var tv = parseFloat(id.slice(at + 1));
         if (!(tv >= 0 && tv <= 1)) return reply(input, st);
-        var slot = id.slice(0, at);
         var device = null;
         var change = {};
         if (slot === "b1" && strip) {
             device = strip;
             change = { brightness: Math.max(1, Math.round(tv * 100)), on: tv > 0.02 };
-        } else if (slot === "b2") {
+        } else if (slot === "b2" || slot === "c2") {
             for (var bi = 0; bi < devices.length; bi++) {
                 if (hasCap(devices[bi], "color_temp")) { device = devices[bi]; break; }
             }
+            if (!device) return reply(input, st);
+            change = slot === "b2"
+                ? { brightness: Math.max(1, Math.round(tv * 100)), on: tv > 0.02 }
+                : { color_temp: Math.round(TEMP_MIN + tv * (TEMP_MAX - TEMP_MIN)) };
+        } else if (slot.indexOf("lb") === 0) {
+            device = devices[parseInt(slot.slice(2), 10)];
+            if (!device) return reply(input, st);
             change = { brightness: Math.max(1, Math.round(tv * 100)), on: tv > 0.02 };
-        } else if (slot === "c2") {
-            for (var ci = 0; ci < devices.length; ci++) {
-                if (hasCap(devices[ci], "color_temp")) { device = devices[ci]; break; }
-            }
-            change = { color_temp: Math.round(TEMP_MIN + tv * (TEMP_MAX - TEMP_MIN)) };
         }
         if (!device) return reply(input, st);
-        for (var key2 in change) {
-            if (Object.prototype.hasOwnProperty.call(change, key2)) setValue(st, device.did, key2, change[key2]);
+        for (var ck2 in change) {
+            if (Object.prototype.hasOwnProperty.call(change, ck2)) setValue(st, device.did, ck2, change[ck2]);
         }
         markPending(pending, device.did, change, now);
-        var meta = (input.storage && input.storage.meta) || {};
         var res = reply(input, st, { pending: pending });
-        res.storage.meta = meta;
         if (!(meta[slot] && now - meta[slot] < SLIDE_MS)) {
             meta[slot] = now;
             res.request = { key: "control", method: "POST",

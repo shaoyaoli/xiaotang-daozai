@@ -111,20 +111,31 @@ fn draw_sliders(
         let y = rect[1].initial();
         let w = rect[2].initial();
         let h = rect[3].initial();
-        let bar = 6.0_f32.min(h);
+        let bar = 7.0_f32.min(h * 0.6);
         let cy = y + h / 2.0;
         let top = cy - bar / 2.0;
         let track = theme.token(&Token::Track);
         let accent = theme.token(&Token::Accent);
+        // 凹槽：比轨道略高一圈的浅底，让 6~7px 的细条看起来有厚度。
+        let groove = bar + 9.0;
+        if groove <= h + 4.0 {
+            let base = egui::Color32::from_rgba_unmultiplied(
+                track.r(),
+                track.g(),
+                track.b(),
+                (track.a() as f32 * 0.55) as u8,
+            );
+            c.fill(x, cy - groove / 2.0, w, groove, groove / 2.0, base);
+        }
         c.fill(x, top, w, bar, bar / 2.0, track);
         if value > 0.0 {
             c.fill(x, top, (w * value).max(bar), bar, bar / 2.0, accent);
         }
         // 滑块头：白色圆点压一条细边，压在深色卡片上也不糊。
-        let head = 7.5_f32.min(h / 2.0 + 2.0);
+        let head = (h / 2.0 - 1.0).clamp(6.0, 10.0);
         let kx = (x + w * value).clamp(x + head, x + w - head);
         c.circle(kx, cy, head, egui::Color32::WHITE);
-        c.circle(kx, cy, head - 2.6, accent);
+        c.circle(kx, cy, (head - 2.8).max(2.0), accent);
     }
 }
 
