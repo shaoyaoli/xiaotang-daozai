@@ -1,0 +1,33 @@
+{
+  "id": "local.mihome",
+  "name": "米家",
+  "titleAccent": "家",
+  "navigationIcon": {
+    "path": "M12 3C8.7 3 6 5.7 6 9C6 11.2 7.2 13.1 9 14.1V17H15V14.1C16.8 13.1 18 11.2 18 9C18 5.7 15.3 3 12 3ZM9.5 19H14.5",
+    "background": "#C86A34"
+  },
+  "author": "31412",
+  "version": "1.0.0",
+  "api": 1,
+  "runtime": "js",
+  "entry": "main.js",
+  "cover": "cover.png",
+  "owner": "status",
+  "capabilities": ["status.page", "status.canvas", "action", "timer", "storage"],
+  "refreshSeconds": 8,
+  "dataVersion": 1,
+  "permissions": {
+    "source.read": "loopback",
+    "source.write": "loopback"
+  },
+  "loopbackDefaultUrl": "http://127.0.0.1:48766/state",
+  "writeSources": [
+    { "key": "control", "path": "/control" },
+    { "key": "scene", "path": "/scene" }
+  ],
+  "statusLayout": {
+    "components": [{ "type": "canvas" }],
+    "style": { "accent": "#C86A34", "density": "compact", "surface": "plain" }
+  },
+  "settings": []
+}
