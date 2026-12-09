@@ -111,31 +111,31 @@ fn draw_sliders(
         let y = rect[1].initial();
         let w = rect[2].initial();
         let h = rect[3].initial();
-        let bar = 7.0_f32.min(h * 0.6);
+        // 极简：一条 3px 细线，填充用主题色，端点一个小白点，按下时白点略微放大。
+        let bar = (h * 0.18).clamp(3.0, 6.0);
         let cy = y + h / 2.0;
         let top = cy - bar / 2.0;
         let track = theme.token(&Token::Track);
         let accent = theme.token(&Token::Accent);
-        // 凹槽：比轨道略高一圈的浅底，让 6~7px 的细条看起来有厚度。
-        let groove = bar + 9.0;
-        if groove <= h + 4.0 {
-            let base = egui::Color32::from_rgba_unmultiplied(
-                track.r(),
-                track.g(),
-                track.b(),
-                (track.a() as f32 * 0.55) as u8,
-            );
-            c.fill(x, cy - groove / 2.0, w, groove, groove / 2.0, base);
-        }
-        c.fill(x, top, w, bar, bar / 2.0, track);
+        let base = egui::Color32::from_rgba_unmultiplied(
+            track.r(),
+            track.g(),
+            track.b(),
+            (track.a() as f32 * 0.85) as u8,
+        );
+        c.fill(x, top, w, bar, bar / 2.0, base);
         if value > 0.0 {
             c.fill(x, top, (w * value).max(bar), bar, bar / 2.0, accent);
         }
-        // 滑块头：白色圆点压一条细边，压在深色卡片上也不糊。
-        let head = (h / 2.0 - 1.0).clamp(6.0, 10.0);
+        let held = dragged.is_some();
+        let head = (h * 0.34).clamp(4.5, 7.0) + if held { 1.0 } else { 0.0 };
         let kx = (x + w * value).clamp(x + head, x + w - head);
+        // 一层很淡的暗晕当投影，白点压在浅色卡片上也不会糊。
+        c.circle(kx, cy, head + 2.4, egui::Color32::from_black_alpha(28));
         c.circle(kx, cy, head, egui::Color32::WHITE);
-        c.circle(kx, cy, (head - 2.8).max(2.0), accent);
+        if held {
+            c.circle(kx, cy, 1.9, accent);
+        }
     }
 }
 
