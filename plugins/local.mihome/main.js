@@ -106,6 +106,24 @@ function audioTargetOf(device) {
     return !!AUDIO_STATE.on && AUDIO_STATE.did === device.did;
 }
 
+// 点击「呼吸」后宿主会立刻用旧快照重绘，桥那边要等下一次 /state 才跟得上。
+// 所以把刚点下的状态记在 meta 里顶住，直到快照追平或超时。
+var AUDIO_INTENT_MS = 9000;
+
+function applyAudioIntent(st, storage, now) {
+    if (!st) return;
+    var meta = (storage && storage.meta) || {};
+    var src = st.audio || { on: false, did: "" };
+    var intent = meta.audio;
+    if (!intent) return;
+    var same = !!intent.on === !!src.on && (intent.did || "") === (src.did || "");
+    if (same || now - intent.t > AUDIO_INTENT_MS) {
+        delete meta.audio;
+        return;
+    }
+    st.audio = { on: !!intent.on, did: intent.did || "" };
+}
+
 // ---------------------------------------------------------------- 乐观值
 function applyPending(st, pending, now) {
     if (!st || !pending) return;
@@ -142,6 +160,7 @@ function currentState(input) {
         st = saved ? clone(saved) : null;
     }
     applyPending(st, (input.storage && input.storage.pending) || {}, Date.now());
+    applyAudioIntent(st, input.storage, Date.now());
     return st;
 }
 
@@ -457,14 +476,12 @@ function groupCard(device, idx, x, y, w, h, nodes) {
         hit: online ? { action: "lb" + idx } : undefined
     });
 
-    nodes.push({ id: "abr" + idx, rect: [x + 14, y + 42, 66, 16], r: 8,
+    nodes.push({ id: "abr" + idx, rect: [x + 14, y + 41, 74, 17], r: 9,
         fill: audio ? "$accent" : "$track", animate: EASE,
         glow: audio ? true : undefined, hover: { lift: 1 },
         hit: online ? { action: "au" + idx } : undefined });
-    nodes.push({ text: "呼吸", at: [x + 47, y + 53], size: 9, weight: audio ? 600 : 400,
+    nodes.push({ text: "呼吸", at: [x + 51, y + 53], size: 9, weight: audio ? 600 : 500,
         align: "center", color: audio ? "$bg" : "$muted" });
-    nodes.push({ text: audio ? "跟随电脑声音" : "音频联动", at: [x + 90, y + 53], size: 9,
-        color: audio ? "$text" : "$dim", max_width: w - 108 });
 }
 
 // 台灯：亮度 + 色温两条滑块，右侧标实时值。
@@ -722,6 +739,11 @@ function action(input) {
         } else if (slot.indexOf("lb") === 0) {
             device = devices[parseInt(slot.slice(2), 10)];
             if (!device) return reply(input, st);
+            // 拖亮度就是在接管这盏灯，桥那边会停掉呼吸，这里同步熄掉按钮。
+            if (audioTargetOf(device)) {
+                st.audio = { on: false, did: "" };
+                meta.audio = { on: false, did: "", t: now };
+            }
             change = { brightness: Math.max(1, Math.round(tv * 100)), on: tv > 0.02 };
         }
         if (!device) return reply(input, st);
@@ -743,6 +765,10 @@ function action(input) {
         var gpidx = parseInt(id.slice(2), 10);
         var gpdev = devices[gpidx];
         if (!gpdev) return reply(input, st);
+        if (audioTargetOf(gpdev)) {
+            st.audio = { on: false, did: "" };
+            meta.audio = { on: false, did: "", t: now };
+        }
         return commit(gpdev, { on: !isOn(gpdev) });
     }
     if (id.indexOf("au") === 0) {
@@ -751,6 +777,7 @@ function action(input) {
         if (!aud) return reply(input, st);
         var turnOn = !audioTargetOf(aud);
         st.audio = { on: turnOn, did: turnOn ? aud.did : "" };
+        meta.audio = { on: turnOn, did: st.audio.did, t: now };
         if (turnOn) setValue(st, aud.did, "on", true);
         return reply(input, st, {
             pending: pending,
