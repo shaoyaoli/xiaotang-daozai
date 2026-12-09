@@ -38,7 +38,8 @@ function parseState(source) {
 
 function clone(st) {
     if (!st) return null;
-    var out = { logged_in: st.logged_in, login: st.login, error: st.error, devices: [], scenes: [] };
+    var out = { logged_in: st.logged_in, login: st.login, error: st.error, devices: [], scenes: [],
+        audio: st.audio || { on: false, did: "" } };
     for (var si = 0; si < (st.scenes || []).length; si++) out.scenes.push(st.scenes[si]);
     for (var i = 0; i < (st.devices || []).length; i++) {
         var d = st.devices[i];
@@ -96,6 +97,13 @@ function tempOf(device) {
 
 function isGroup(device) {
     return String(device.did).indexOf("group.") === 0;
+}
+
+// 桥里「音频呼吸」当前挂在哪个设备上，由 /state 的 audio 字段带过来。
+var AUDIO_STATE = { on: false, did: "" };
+
+function audioTargetOf(device) {
+    return !!AUDIO_STATE.on && AUDIO_STATE.did === device.did;
 }
 
 // ---------------------------------------------------------------- 乐观值
@@ -211,6 +219,7 @@ function buildCanvas(st, meta, now) {
     var y = sceneGrid(st, meta, now, 0, nodes);
     var devices = orderDevices(st.devices);
     var strip = pickStrip(devices);
+    AUDIO_STATE = st.audio || { on: false, did: "" };
 
     var used = {};
     if (strip) {
@@ -371,39 +380,91 @@ function acCard(device, y, nodes) {
     return y + h + 12;
 }
 
-// 第一排：台灯占两格、双控占一格，两者并排；其余设备三列铺开。
+// 第一排：台灯占两格、双控一格；灯组也占两格（开关＋亮度＋音频呼吸）。
 function deviceArea(items, y, nodes) {
     var lamp = null;
     var gang = null;
+    var group = null;
     var singles = [];
     for (var i = 0; i < items.length; i++) {
         var d = items[i].device;
         if (!lamp && hasCap(d, "color_temp")) { lamp = items[i]; continue; }
         if (!gang && gangCount(d) > 1) { gang = items[i]; continue; }
+        if (!group && isGroup(d)) { group = items[i]; continue; }
         singles.push(items[i]);
     }
 
+    var rowWidth = WIDTH - PAD * 2;
     var cursor = PAD;
-    var rowUsed = false;
+    var top = y;
+    var bottom = y;
+
+    function place(cells, draw) {
+        var w = cells === 2 ? CELL * 2 + GAP : CELL;
+        if (cursor !== PAD && cursor + w > PAD + rowWidth + 0.5) {
+            cursor = PAD;
+            top = bottom + 6;
+        }
+        draw(cursor, top, w);
+        bottom = top + TILE_H;
+        cursor += w + GAP;
+        if (cursor > PAD + rowWidth - 0.5) {
+            cursor = PAD;
+            top = bottom + 6;
+        }
+    }
+
     if (lamp) {
-        lampCard(lamp.device, lamp.index, PAD, y, CELL * 2 + GAP, TILE_H, nodes);
-        cursor = PAD + CELL * 2 + GAP + GAP;
-        rowUsed = true;
+        place(2, function (x, t, w) { lampCard(lamp.device, lamp.index, x, t, w, TILE_H, nodes); });
     }
     if (gang) {
-        gangCard(gang.device, gang.index, cursor, y, WIDTH - PAD - cursor, TILE_H, nodes);
-        rowUsed = true;
+        place(1, function (x, t, w) { gangCard(gang.device, gang.index, x, t, w, TILE_H, nodes); });
     }
-    var top = rowUsed ? y + TILE_H + 6 : y;
-
-    var col = 0;
+    if (group) {
+        place(2, function (x, t, w) { groupCard(group.device, group.index, x, t, w, TILE_H, nodes); });
+    }
     for (var s = 0; s < singles.length; s++) {
-        tile(singles[s].device, singles[s].index, PAD + col * (CELL + GAP), top, CELL, TILE_H, nodes);
-        col++;
-        if (col === 3) { col = 0; top += TILE_H + 6; }
+        (function (item) {
+            place(1, function (x, t, w) { tile(item.device, item.index, x, t, w, TILE_H, nodes); });
+        })(singles[s]);
     }
-    if (col !== 0) top += TILE_H + 6;
-    return top;
+    return bottom + 6;
+}
+
+// 灯组：整组开关、整组亮度，再加一个「呼吸」——电脑正在放的音乐有多响，亮度就跟着起伏。
+function groupCard(device, idx, x, y, w, h, nodes) {
+    var online = device.online !== false;
+    var on = isOn(device);
+    var pct = brightnessOf(device);
+    var audio = audioTargetOf(device);
+
+    nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 18, fill: "$card", animate: EASE,
+        opacity: online ? 1 : 0.55 });
+    if (on && online) nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 18, fill: "$accent", opacity: 0.14, animate: EASE });
+    nodes.push({ text: device.name || "灯组", at: [x + 14, y + 17], size: 11, weight: 500,
+        color: on && online ? "$text" : "$muted", max_width: w - 92 });
+    nodes.push({ text: pct + "%", at: [x + w - 52, y + 17], size: 9, align: "right", color: "$dim" });
+
+    nodes.push({ id: "gpw" + idx, rect: [x + w - 40, y + 4, 30, 16], r: 8,
+        fill: on && online ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
+        hit: online ? { action: "gp" + idx } : undefined });
+    nodes.push({ id: "gpn" + idx, circle: [on && online ? x + w - 18 : x + w - 32, y + 12, 6],
+        fill: "$bg", animate: EASE });
+
+    nodes.push({
+        id: "lb" + idx, rect: [x + 14, y + 22, w - 28, 18], r: 9,
+        fill: "#00000000", slide: true, value: clamp(pct / 100, 0, 1),
+        hit: online ? { action: "lb" + idx } : undefined
+    });
+
+    nodes.push({ id: "abr" + idx, rect: [x + 14, y + 42, 66, 16], r: 8,
+        fill: audio ? "$accent" : "$track", animate: EASE,
+        glow: audio ? true : undefined, hover: { lift: 1 },
+        hit: online ? { action: "au" + idx } : undefined });
+    nodes.push({ text: "呼吸", at: [x + 47, y + 53], size: 9, weight: audio ? 600 : 400,
+        align: "center", color: audio ? "$bg" : "$muted" });
+    nodes.push({ text: audio ? "跟随电脑声音" : "音频联动", at: [x + 90, y + 53], size: 9,
+        color: audio ? "$text" : "$dim", max_width: w - 108 });
 }
 
 // 台灯：亮度 + 色温两条滑块，右侧标实时值。
@@ -468,27 +529,14 @@ function gangCard(device, idx, x, y, w, h, nodes) {
 
 function tile(device, idx, x, y, w, h, nodes) {
     var online = device.online !== false;
-    var group = isGroup(device);
     var anyOn = isOn(device);
 
     nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 18, fill: "$card", animate: EASE,
         opacity: online ? 1 : 0.55, hover: { lift: 1.5 },
-        hit: online && !group ? { action: "t" + idx } : undefined });
+        hit: online ? { action: "t" + idx } : undefined });
     if (anyOn && online) nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 18, fill: "$accent", opacity: 0.16, animate: EASE });
     nodes.push({ text: device.name || "设备", at: [x + 12, y + 20], size: 11, weight: 500,
-        color: anyOn && online ? "$text" : "$muted", max_width: group ? w - 46 : w - 52 });
-
-    if (group) {
-        // 灯组：整组亮度一条滑块。
-        var gpct = brightnessOf(device);
-        nodes.push({ text: gpct + "%", at: [x + w - 12, y + 20], size: 9, align: "right", color: "$dim" });
-        nodes.push({
-            id: "lb" + idx, rect: [x + 12, y + 32, w - 24, 20], r: 10,
-            fill: "#00000000", slide: true, value: clamp(gpct / 100, 0, 1),
-            hit: online ? { action: "lb" + idx } : undefined
-        });
-        return;
-    }
+        color: anyOn && online ? "$text" : "$muted", max_width: w - 52 });
 
     var sx = x + w - 44;
     var sy = y + 32;
@@ -688,6 +736,27 @@ function action(input) {
                 body: { did: device.did, model: device.model, set: change } };
         }
         return res;
+    }
+
+    // 灯组的开关与音频呼吸
+    if (id.indexOf("gp") === 0) {
+        var gpidx = parseInt(id.slice(2), 10);
+        var gpdev = devices[gpidx];
+        if (!gpdev) return reply(input, st);
+        return commit(gpdev, { on: !isOn(gpdev) });
+    }
+    if (id.indexOf("au") === 0) {
+        var auidx = parseInt(id.slice(2), 10);
+        var aud = devices[auidx];
+        if (!aud) return reply(input, st);
+        var turnOn = !audioTargetOf(aud);
+        st.audio = { on: turnOn, did: turnOn ? aud.did : "" };
+        if (turnOn) setValue(st, aud.did, "on", true);
+        return reply(input, st, {
+            pending: pending,
+            request: { key: "audio", method: "POST",
+                body: { on: turnOn, did: aud.did, model: aud.model, min: 16, max: 100, sens: 1.0 } }
+        });
     }
 
     // 通用开关 / 双控

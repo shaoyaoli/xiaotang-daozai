@@ -24,7 +24,8 @@
   "writeSources": [
     { "key": "control", "path": "/control" },
     { "key": "scene", "path": "/scene" },
-    { "key": "rhythm", "path": "/rhythm" }
+    { "key": "rhythm", "path": "/rhythm" },
+    { "key": "audio", "path": "/audio" }
   ],
   "statusLayout": {
     "components": [{ "type": "canvas" }],
