@@ -9,7 +9,7 @@ mod transition;
 use super::{
     draw_static,
     geometry::Transform,
-    hit::{self, Input, InputState, NodeKey},
+    hit::{self, Input, InputState, NodeKey, SlideActive},
     pet::{DrawPets, Runner},
     CanvasTheme, CACHE_LIMIT,
 };
@@ -82,14 +82,28 @@ fn draw_sliders(
     c: &Card<'_>,
     nodes: &[Node],
     theme: CanvasTheme,
-    active: Option<f32>,
+    active: Option<&SlideActive>,
 ) {
     for node in nodes {
         if !node.slide {
             continue;
         }
         let Kind::Rect { rect, .. } = &node.kind else { continue };
-        let value = active
+        // 只有被按住的那一条滑块跟着指针走，其余滑块照画布给的值。
+        let dragged = active.and_then(|a| match (&a.id, node.id.as_deref()) {
+            (Some(hit), Some(id)) if hit == id => Some(a.value),
+            (None, _) => {
+                let r = [
+                    rect[0].initial(),
+                    rect[1].initial(),
+                    rect[2].initial(),
+                    rect[3].initial(),
+                ];
+                (r == a.bounds).then_some(a.value)
+            }
+            _ => None,
+        });
+        let value = dragged
             .or_else(|| node.value.as_ref().map(|v| v.initial()))
             .unwrap_or(0.0)
             .clamp(0.0, 1.0);
@@ -97,19 +111,20 @@ fn draw_sliders(
         let y = rect[1].initial();
         let w = rect[2].initial();
         let h = rect[3].initial();
-        let bar = 8.0_f32.min(h);
+        let bar = 6.0_f32.min(h);
         let cy = y + h / 2.0;
         let top = cy - bar / 2.0;
         let track = theme.token(&Token::Track);
         let accent = theme.token(&Token::Accent);
-        let knob = theme.token(&Token::Text);
         c.fill(x, top, w, bar, bar / 2.0, track);
         if value > 0.0 {
             c.fill(x, top, (w * value).max(bar), bar, bar / 2.0, accent);
         }
-        let head = 7.0_f32;
+        // 滑块头：白色圆点压一条细边，压在深色卡片上也不糊。
+        let head = 7.5_f32.min(h / 2.0 + 2.0);
         let kx = (x + w * value).clamp(x + head, x + w - head);
-        c.circle(kx, cy, head, knob);
+        c.circle(kx, cy, head, egui::Color32::WHITE);
+        c.circle(kx, cy, head - 2.6, accent);
     }
 }
 
@@ -220,7 +235,7 @@ pub(crate) fn draw_live_with_pet(
         state.visible_frame = Some(Arc::clone(&prepared));
         result.timed_out = draw_static(c, id, &prepared, area, theme, &mut pets, image);
         if !result.timed_out && options.interactive {
-            let active = state.input.slide_value();
+            let active = state.input.slide_active();
             draw_sliders(c, &prepared.nodes, theme, active);
             if active.is_some() {
                 // 拖动中每帧都重画，不等任何刷新。

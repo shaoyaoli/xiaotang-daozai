@@ -23,7 +23,8 @@
   "loopbackDefaultUrl": "http://127.0.0.1:48766/state",
   "writeSources": [
     { "key": "control", "path": "/control" },
-    { "key": "scene", "path": "/scene" }
+    { "key": "scene", "path": "/scene" },
+    { "key": "rhythm", "path": "/rhythm" }
   ],
   "statusLayout": {
     "components": [{ "type": "canvas" }],

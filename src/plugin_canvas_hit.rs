@@ -37,13 +37,13 @@ pub(super) struct InputState {
     /// 滑块上次发出的比例与时刻，用来限制拖动时的动作频率。
     slides: BTreeMap<u64, (f32, std::time::Instant)>,
     /// 正在被按住的滑块：宿主按这个值实时画滑块头，不用等写入回来。
-    pub(super) active_slide: Option<f32>,
+    pub(super) active_slide: Option<SlideActive>,
 }
 
 impl InputState {
-    /// 正在拖动的滑块比例；没在拖时返回 None，交给画面里的 value。
-    pub(super) fn slide_value(&self) -> Option<f32> {
-        self.active_slide
+    /// 正在被按住的滑块比例；没在拖时返回 None，交给画面里的 value。
+    pub(super) fn slide_active(&self) -> Option<&SlideActive> {
+        self.active_slide.as_ref()
     }
 }
 
@@ -71,6 +71,7 @@ pub(super) struct Input<'a, 'ui> {
 
 struct Region<'a> {
     key: NodeKey,
+    id: Option<&'a str>,
     bounds: Rect,
     clip: Clip,
     hit: Option<&'a Hit>,
@@ -79,6 +80,17 @@ struct Region<'a> {
     scroll_end: Option<f32>,
     scroll_scale: f32,
     tip: Option<TipAt>,
+}
+
+/// 正在被按住的滑块。一个画布上可能有多条滑块，必须只让被按住的那条跟手，
+/// 否则同时出现多条滑块时，拖动其中一条会让其余滑块的头一起乱跑。
+#[derive(Clone, Debug)]
+pub(super) struct SlideActive {
+    /// 滑块的稳定 id（插件给了 `id` 时用它，滚动后坐标会变，id 不会）。
+    pub id: Option<String>,
+    /// 画布坐标下的范围，用于没给 id 的滑块兜底匹配。
+    pub bounds: [f32; 4],
+    pub value: f32,
 }
 
 pub(super) enum HoverOverlay {
@@ -330,7 +342,16 @@ impl InputState {
                             let t = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
                             // 拖动中把指针位置记下来，宿主据此实时画滑块头。
                             if pressed {
-                                self.active_slide = Some(t);
+                                self.active_slide = Some(SlideActive {
+                                    id: region.id.map(str::to_string),
+                                    bounds: [
+                                        rect.left(),
+                                        rect.top(),
+                                        rect.width(),
+                                        rect.height(),
+                                    ],
+                                    value: t,
+                                });
                             }
                             if response.drag_stopped() {
                                 self.active_slide = None;
@@ -415,6 +436,7 @@ impl InputState {
                     });
                     regions.push(Region {
                         key,
+                        id: node.id.as_deref(),
                         bounds,
                         clip: clip.clone(),
                         hit: node.hit.as_ref(),

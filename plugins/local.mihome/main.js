@@ -2,21 +2,13 @@
 // 本机桥：http://127.0.0.1:48766（H:\MiHomeBridge\mihome_bridge.py）
 
 var WIDTH = 387;
-var PAD = 6;
-var COLS = 3;
-var GAP = 6;
-var TILE_W = 121;
-var COL_STEP = 127;
-var TILE_H = 48;
-var GAP_Y = 4;
-var AC_H = 72;
-var SCENE_W = 89;
-var SCENE_H = 28;
-var SCENE_STEP = 95;
-var SLIDE_MS = 260;
-var PENDING_MS = 9000;
-var SCENE_GLOW_MS = 2600;
-var EASE = { ms: 240, ease: "spring" };
+var VIEW = 356;
+var PAD = 10;
+var INNER = 18;
+var SLIDE_MS = 240;
+var PENDING_MS = 5000;
+var SCENE_GLOW_MS = 2400;
+var EASE = { ms: 220, ease: "spring" };
 
 // ---------------------------------------------------------------- 状态解析
 function parseState(source) {
@@ -34,11 +26,11 @@ function parseState(source) {
 
 function clone(st) {
     if (!st) return null;
-    var list = st.devices || [];
-    var out = { logged_in: st.logged_in, login: st.login, error: st.error, devices: [], scenes: [] };
+    var out = { logged_in: st.logged_in, login: st.login, error: st.error,
+                rhythm: (st.rhythm || []).slice(0), devices: [], scenes: [] };
     for (var si = 0; si < (st.scenes || []).length; si++) out.scenes.push(st.scenes[si]);
-    for (var i = 0; i < list.length; i++) {
-        var d = list[i];
+    for (var i = 0; i < (st.devices || []).length; i++) {
+        var d = st.devices[i];
         var values = {};
         for (var k in d.values) {
             if (Object.prototype.hasOwnProperty.call(d.values, k)) values[k] = d.values[k];
@@ -72,11 +64,22 @@ function isOn(device) {
     return !!(device.values && device.values.on);
 }
 
+function clamp(v, lo, hi) {
+    if (!(v >= lo)) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
 function brightnessOf(device) {
-    var b = Number(device.values && device.values.brightness);
-    if (!(b >= 0)) b = 0;
-    if (b > 100) b = 100;
-    return Math.round(b);
+    return Math.round(clamp(Number(device.values && device.values.brightness) || 0, 0, 100));
+}
+
+function tempOf(device) {
+    return Math.round(clamp(Number(device.values && device.values.color_temp) || 4000, 2500, 4800));
+}
+
+function isGroup(device) {
+    return String(device.did).indexOf("group.") === 0;
 }
 
 // ---------------------------------------------------------------- 乐观值
@@ -131,6 +134,36 @@ function orderDevices(devices) {
     return ac.concat(rest);
 }
 
+// 灯带、台灯各自单独一块，其余按开关处理。
+function pickPanels(devices) {
+    var strip = null;
+    var lamp = null;
+    for (var i = 0; i < devices.length; i++) {
+        var d = devices[i];
+        if (!d.online) continue;
+        if (!lamp && hasCap(d, "color_temp")) lamp = d;
+        if (!strip && d.kind === "light" && hasCap(d, "brightness") && !isGroup(d)
+            && String(d.model).indexOf("strip") >= 0) strip = d;
+    }
+    if (!strip) {
+        for (var j = 0; j < devices.length; j++) {
+            var s = devices[j];
+            if (s.online && s.kind === "light" && hasCap(s, "brightness") && !isGroup(s)
+                && String(s.name).indexOf("灯带") >= 0) { strip = s; break; }
+        }
+    }
+    if (lamp && strip && lamp.did === strip.did) lamp = null;
+    return { strip: strip, lamp: lamp };
+}
+
+function rhythmOf(st, device) {
+    if (!st || !device) return false;
+    for (var i = 0; i < (st.rhythm || []).length; i++) {
+        if (st.rhythm[i] === device.did) return true;
+    }
+    return false;
+}
+
 // ---------------------------------------------------------------- 扫码登录
 function qrNodes(login, nodes) {
     var rows = login.rows || [];
@@ -165,193 +198,263 @@ function qrNodes(login, nodes) {
 
 // ---------------------------------------------------------------- 画布
 function buildCanvas(st, storage) {
-    var nodes = [];
     if (st && st.logged_in === false) {
-        qrNodes(st.login || {}, nodes);
-        return { height: 356, nodes: nodes };
+        var qr = [];
+        qrNodes(st.login || {}, qr);
+        return { height: VIEW, nodes: qr };
     }
-    if (!st) return { height: 48, nodes: nodes };
+    if (!st) return { height: 48, nodes: [] };
 
-    var y = sceneGrid(st, nodes, storage);
+    var nodes = [];
+    var y = 0;
+    y = sceneGrid(st, y, nodes, storage);
     var devices = orderDevices(st.devices);
-    var col = 0;
-    var rowTop = y;
+    var panels = pickPanels(devices);
 
-    for (var i = 0; i < devices.length; i++) {
-        var device = devices[i];
-        if (device.kind === "ac") {
-            if (col !== 0) { y = rowTop + TILE_H + GAP_Y; col = 0; }
-            y = acCard(device, i, y, nodes);
-            rowTop = y;
-            continue;
-        }
-        tile(device, i, PAD + col * COL_STEP, y, nodes);
-        col++;
-        if (col === COLS) {
-            col = 0;
-            y = rowTop + TILE_H + GAP_Y;
-            rowTop = y;
-        }
+    var used = {};
+    if (panels.strip) {
+        y = stripPanel(panels.strip, st, y, nodes);
+        used[panels.strip.did] = true;
     }
-    if (col !== 0) y = rowTop + TILE_H;
+    var ac = null;
+    for (var i = 0; i < devices.length; i++) {
+        if (devices[i].kind === "ac" && devices[i].online) { ac = devices[i]; break; }
+    }
+    if (ac) {
+        y = acCard(ac, y, nodes);
+        used[ac.did] = true;
+    }
+    if (panels.lamp) {
+        y = lampPanel(panels.lamp, y, nodes);
+        used[panels.lamp.did] = true;
+    }
 
-    return { height: Math.max(48, Math.min(360, Math.round(y + 2))), nodes: nodes };
+    var rest = [];
+    for (var j = 0; j < devices.length; j++) {
+        if (!used[devices[j].did]) rest.push({ device: devices[j], index: j });
+    }
+    y = tileGrid(rest, y, nodes);
+
+    return {
+        height: VIEW,
+        nodes: [{
+            clip: [0, 0, WIDTH, VIEW],
+            scroll: { axis: "y", content: Math.max(VIEW, Math.round(y + 10)) },
+            group: nodes
+        }]
+    };
 }
 
-function sceneGrid(st, nodes, storage) {
+function sceneGrid(st, y, nodes, storage) {
     var scenes = st.scenes || [];
-    if (!scenes.length) return 0;
+    if (!scenes.length) return y;
     var last = (storage && storage.lastScene) || null;
     var now = Date.now();
+    var w = 86;
+    var step = 93;
     for (var i = 0; i < scenes.length && i < 8; i++) {
         var scene = scenes[i];
-        var x = PAD + (i % 4) * SCENE_STEP;
-        var y = Math.floor(i / 4) * (SCENE_H + 4);
+        var x = PAD + (i % 4) * step;
+        var top = y + Math.floor(i / 4) * 31;
         var lit = last && last.id === scene.id && (now - last.t < SCENE_GLOW_MS);
         nodes.push({
-            id: "sc_" + i,
-            rect: [x, y, SCENE_W, SCENE_H], r: 14,
-            fill: lit ? "$accent" : "$card",
-            glow: lit ? true : undefined,
-            animate: EASE,
-            hit: { action: "s_" + scene.id },
-            hover: { lift: 1 }
+            id: "sc" + i, rect: [x, top, w, 26], r: 13,
+            fill: lit ? "$accent" : "$card", glow: lit ? true : undefined,
+            animate: EASE, hover: { lift: 1 },
+            hit: { action: "s_" + scene.id }
         });
         nodes.push({
-            text: scene.name || "场景", at: [x + SCENE_W / 2, y + 18], size: 11,
-            align: "center", color: lit ? "$bg" : "$muted", max_width: SCENE_W - 12
+            text: scene.name || "场景", at: [x + w / 2, top + 17], size: 11,
+            align: "center", color: lit ? "$bg" : "$muted", max_width: w - 10
         });
     }
     var rows = Math.ceil(Math.min(scenes.length, 8) / 4);
-    return rows * SCENE_H + (rows - 1) * 4 + 8;
+    return y + rows * 26 + (rows - 1) * 5 + 10;
 }
 
-function acCard(device, idx, y, nodes) {
+// 灯带：一块独立面板，亮度、律动、档位都在这里。
+function stripPanel(device, st, y, nodes) {
+    var h = 100;
+    var x = PAD;
+    var w = WIDTH - PAD * 2;
+    var on = isOn(device);
+    var pct = brightnessOf(device);
+    var beat = rhythmOf(st, device);
+
+    nodes.push({ id: "sp", rect: [x, y, w, h], r: 20, fill: "$card", animate: EASE });
+    if (on || beat) {
+        nodes.push({ id: "spt", rect: [x, y, w, h], r: 20, fill: "$accent",
+            opacity: 0.16, animate: EASE, glow: beat ? true : undefined });
+    }
+    nodes.push({ text: device.name || "灯带", at: [x + INNER, y + 24], size: 12,
+        color: on || beat ? "$text" : "$muted", max_width: 150 });
+    powerPill(nodes, "spw", x + w - INNER - 34, y + 12, on || beat, "p1");
+
+    nodes.push({
+        id: "sb", rect: [x + INNER, y + 34, w - INNER * 2, 14], r: 7,
+        fill: "#00000000", slide: true, value: clamp(pct / 100, 0, 1),
+        hit: { action: "b1" }
+    });
+
+    var chipY = y + 62;
+    var chipH = 26;
+    nodes.push({
+        id: "srhythm", rect: [x + INNER, chipY, 92, chipH], r: 13,
+        fill: beat ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
+        hit: { action: "r1" }
+    });
+    nodes.push({ text: "圣光律动", at: [x + INNER + 46, chipY + 17], size: 11,
+        align: "center", color: beat ? "$bg" : "$muted" });
+
+    var levels = [["弱", 30], ["中", 60], ["强", 100]];
+    for (var i = 0; i < levels.length; i++) {
+        var lx = x + INNER + 92 + 8 + i * 62;
+        var active = !beat && on && Math.abs(pct - levels[i][1]) < 12;
+        nodes.push({
+            id: "sl" + i, rect: [lx, chipY, 56, chipH], r: 13,
+            fill: active ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
+            hit: { action: "a" + (i + 1) }
+        });
+        nodes.push({ text: levels[i][0], at: [lx + 28, chipY + 17], size: 11,
+            align: "center", color: active ? "$bg" : "$muted" });
+    }
+    return y + h + 8;
+}
+
+function acCard(device, y, nodes) {
+    var h = 68;
+    var x = PAD;
+    var w = WIDTH - PAD * 2;
     var on = isOn(device);
     var temp = Number(device.values && device.values.target_temp);
     if (!(temp >= 16)) temp = 26;
-    y = y + 2;
 
-    nodes.push({ id: "ac_bg", rect: [PAD, y, WIDTH - PAD * 2, AC_H], r: 20, fill: "$card", animate: EASE });
+    nodes.push({ id: "ac", rect: [x, y, w, h], r: 20, fill: "$card", animate: EASE });
     if (on) {
-        nodes.push({
-            id: "ac_tint", rect: [PAD, y, WIDTH - PAD * 2, AC_H], r: 20,
-            fill: "$accent", opacity: 0.13, animate: EASE
-        });
+        nodes.push({ id: "act", rect: [x, y, w, h], r: 20, fill: "$accent", opacity: 0.14, animate: EASE });
     }
+    nodes.push({ text: device.name || "空调", at: [x + INNER, y + 22], size: 11, color: "$muted", max_width: 130 });
+    nodes.push({ text: Math.round(temp) + "°", at: [x + INNER, y + 52], size: 24, weight: 600,
+        color: on ? "$text" : "$dim" });
 
-    nodes.push({
-        text: device.name || "空调", at: [PAD + 18, y + 22], size: 11,
-        color: "$muted", max_width: 150
-    });
-    nodes.push({
-        text: Math.round(temp) + "°", at: [PAD + 18, y + 54], size: 27, weight: 600,
-        color: on ? "$text" : "$dim"
-    });
-    nodes.push({
-        text: on ? "运行中" : "已关闭", at: [PAD + 78, y + 54], size: 11,
-        color: on ? "$accent" : "$dim"
-    });
-
-    circleButton(nodes, "ac_dn", PAD + 218, y + 36, "−", "$track", "$text", { action: "t" + idx + "d" });
-    circleButton(nodes, "ac_up", PAD + 264, y + 36, "＋", "$track", "$text", { action: "t" + idx + "u" });
-    powerButton(nodes, "ac_pw", PAD + 322, y + 36, on ? "$accent" : "$track", on ? "$bg" : "$muted",
-        { action: "d" + idx }, on);
-
-    return y + AC_H + 8;
+    // 三颗圆钮：减、加、电源。
+    circleButton(nodes, "acdn", x + 268, y + 34, "−", "$track", "$text", { action: "k2" });
+    circleButton(nodes, "acup", x + 304, y + 34, "＋", "$track", "$text", { action: "k3" });
+    powerCircle(nodes, "acpw", x + 344, y + 34, on, { action: "k1" });
+    return y + h + 8;
 }
 
-function circleButton(nodes, id, cx, cy, glyph, fill, color, hit, glow) {
-    var node = { id: id, circle: [cx, cy, 16], fill: fill, animate: EASE, hit: hit, hover: { lift: 1 } };
-    if (glow) node.glow = true;
-    nodes.push(node);
-    nodes.push({ text: glyph, at: [cx, cy + 6], size: 15, weight: 500, align: "center", color: color });
-}
-
-function powerButton(nodes, id, cx, cy, fill, color, hit, glow) {
-    var node = { id: id, circle: [cx, cy, 16], fill: fill, animate: EASE, hit: hit, hover: { lift: 1 } };
-    if (glow) node.glow = true;
-    nodes.push(node);
-    nodes.push({ circle: [cx, cy + 1, 5.6], fill: "#00000000", stroke: color, width: 1.6 });
-    nodes.push({ line: [cx, cy - 6.5, cx, cy - 0.5], stroke: color, width: 1.6, cap: "round" });
-}
-
-function tile(device, idx, x, y, nodes) {
-    var light = device.kind === "light" || hasCap(device, "brightness");
-    var gangs = light ? 1 : gangCount(device);
+// 台灯：亮度 + 冷暖两条滑块。
+function lampPanel(device, y, nodes) {
+    var h = 96;
+    var x = PAD;
+    var w = WIDTH - PAD * 2;
+    var on = isOn(device);
     var pct = brightnessOf(device);
+    var k = (tempOf(device) - 2500) / 2300;
+
+    nodes.push({ id: "lp", rect: [x, y, w, h], r: 20, fill: "$card", animate: EASE });
+    if (on) {
+        nodes.push({ id: "lpt", rect: [x, y, w, h], r: 20, fill: "$accent", opacity: 0.16, animate: EASE });
+    }
+    nodes.push({ text: device.name || "台灯", at: [x + INNER, y + 24], size: 12,
+        color: on ? "$text" : "$muted", max_width: 150 });
+    powerPill(nodes, "lpw", x + w - INNER - 34, y + 12, on, "p2");
+
+    nodes.push({ text: "亮度", at: [x + INNER, y + 44], size: 10, color: "$dim" });
+    nodes.push({
+        id: "lb", rect: [x + INNER, y + 47, w - INNER * 2, 12], r: 6,
+        fill: "#00000000", slide: true, value: clamp(pct / 100, 0, 1),
+        hit: { action: "b2" }
+    });
+    nodes.push({ text: "冷暖", at: [x + INNER, y + 76], size: 10, color: "$dim" });
+    nodes.push({
+        id: "lt", rect: [x + INNER, y + 79, w - INNER * 2, 12], r: 6,
+        fill: "#00000000", slide: true, value: clamp(k, 0, 1),
+        hit: { action: "c2" }
+    });
+    return y + h + 8;
+}
+
+function tileGrid(items, y, nodes) {
+    var cols = 3;
+    var w = 117;
+    var gap = 8;
+    var h = 38;
+    for (var i = 0; i < items.length; i++) {
+        var x = PAD + (i % cols) * (w + gap);
+        var top = y + Math.floor(i / cols) * (h + 6);
+        tile(items[i].device, items[i].index, x, top, w, h, nodes);
+    }
+    var rows = Math.ceil(items.length / cols);
+    if (!rows) return y;
+    return y + rows * h + (rows - 1) * 6 + 4;
+}
+
+function tile(device, idx, x, y, w, h, nodes) {
+    var online = device.online !== false;
+    var gangs = gangCount(device);
     var anyOn = isOn(device);
     for (var g = 0; g < gangs; g++) {
         if (device.values && device.values[g === 0 ? "on" : "on_" + (g + 1)]) anyOn = true;
     }
-    var online = device.online !== false;
-
-    var card = {
-        id: "tc" + idx, rect: [x, y, TILE_W, TILE_H], r: 16,
-        fill: "$card", animate: EASE, opacity: online ? 1 : 0.55,
-        hover: { lift: 1.5 }
-    };
-    if (gangs === 1 && online) card.hit = light ? { action: "lt" + idx } : { action: "d" + idx };
-    nodes.push(card);
-
-    if (anyOn && online) {
-        nodes.push({
-            id: "ti" + idx, rect: [x, y, TILE_W, TILE_H], r: 16,
-            fill: "$accent", opacity: 0.16, animate: EASE, hover: { lift: 1.5 }
-        });
-    }
-
-    nodes.push({
-        text: device.name || "设备", at: [x + 13, y + 20], size: 12,
-        color: anyOn && online ? "$text" : "$muted", max_width: TILE_W - 26
-    });
-
-    if (light) {
-        var barW = TILE_W - 26;
-        nodes.push({ rect: [x + 13, y + 31, barW, 5], r: 2.5, fill: "$track" });
-        var fillW = Math.max(anyOn ? 6 : 0, Math.round(barW * pct / 100));
-        if (fillW > 0) {
-            nodes.push({
-                id: "lb" + idx, rect: [x + 13, y + 31, fillW, 5], r: 2.5,
-                fill: anyOn ? "$accent" : "$track", animate: { ms: 160, ease: "linear" }
-            });
-        }
-        if (online) {
-            nodes.push({
-                rect: [x + 8, y + 25, TILE_W - 16, 18], r: 9, fill: "$bg", opacity: 0.01,
-                slide: true, value: pct / 100, hit: { action: "b" + idx }
-            });
-        }
-        return;
-    }
 
     if (gangs > 1) {
-        var w = Math.floor((TILE_W - 26 - GAP * (gangs - 1)) / gangs);
+        nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 16, fill: "$card", animate: EASE,
+            opacity: online ? 1 : 0.55 });
+        if (anyOn && online) {
+            nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 16, fill: "$accent", opacity: 0.16, animate: EASE });
+        }
+        nodes.push({ text: device.name || "开关", at: [x + 12, y + 16], size: 11,
+            color: anyOn ? "$text" : "$muted", max_width: w - 24 });
+        var pw = Math.floor((w - 24 - 6 * (gangs - 1)) / gangs);
         for (var k = 0; k < gangs; k++) {
             var alias = k === 0 ? "on" : "on_" + (k + 1);
             var gOn = !!(device.values && device.values[alias]);
-            var gx = x + 13 + k * (w + GAP);
-            var pill = {
-                id: "gp" + idx + k, rect: [gx, y + 29, w, 15], r: 7.5,
-                fill: gOn && online ? "$accent" : "$track", animate: EASE
-            };
-            if (online) pill.hit = { action: "g" + idx + (k === 0 ? "a" : "b") };
-            nodes.push(pill);
+            nodes.push({
+                id: "g" + idx + k, rect: [x + 12 + k * (pw + 6), y + 21, pw, 11], r: 5.5,
+                fill: gOn && online ? "$accent" : "$track", animate: EASE,
+                hit: online ? { action: "g" + idx + (k === 0 ? "a" : "b") } : undefined
+            });
         }
         return;
     }
 
-    // 单路开关：右下角一枚小开关，点卡片任意处也能切。
-    var swX = x + TILE_W - 46;
-    var swY = y + 26;
-    nodes.push({
-        id: "sw" + idx, rect: [swX, swY, 34, 18], r: 9,
-        fill: anyOn && online ? "$accent" : "$track", animate: EASE
-    });
-    nodes.push({
-        id: "kn" + idx, circle: [anyOn && online ? swX + 25 : swX + 9, swY + 9, 6.5],
-        fill: "$bg", animate: EASE
-    });
+    var hit = online ? { action: "t" + idx } : undefined;
+    nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 16, fill: "$card", animate: EASE,
+        opacity: online ? 1 : 0.55, hover: { lift: 1.5 }, hit: hit });
+    if (anyOn && online) {
+        nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 16, fill: "$accent", opacity: 0.16, animate: EASE });
+    }
+    nodes.push({ text: device.name || "设备", at: [x + 12, y + 23], size: 11,
+        color: anyOn && online ? "$text" : "$muted", max_width: w - 56 });
+
+    var sx = x + w - 44;
+    var sy = y + 11;
+    nodes.push({ id: "s" + idx, rect: [sx, sy, 30, 16], r: 8,
+        fill: anyOn && online ? "$accent" : "$track", animate: EASE });
+    nodes.push({ id: "n" + idx, circle: [anyOn && online ? sx + 22 : sx + 8, sy + 8, 6],
+        fill: "$bg", animate: EASE });
+}
+
+function powerPill(nodes, id, x, y, on, action) {
+    nodes.push({ id: id, rect: [x, y, 34, 20], r: 10,
+        fill: on ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
+        hit: { action: action } });
+    nodes.push({ id: id + "n", circle: [on ? x + 24 : x + 10, y + 10, 7], fill: "$bg", animate: EASE });
+}
+
+function circleButton(nodes, id, cx, cy, glyph, fill, color, hit) {
+    nodes.push({ id: id, circle: [cx, cy, 13], fill: fill, animate: EASE, hover: { lift: 1 }, hit: hit });
+    nodes.push({ text: glyph, at: [cx, cy + 5], size: 14, weight: 500, align: "center", color: color });
+}
+
+function powerCircle(nodes, id, cx, cy, on, hit) {
+    nodes.push({ id: id, circle: [cx, cy, 13], fill: on ? "$accent" : "$track",
+        animate: EASE, hover: { lift: 1 }, hit: hit, glow: on ? true : undefined });
+    var color = on ? "$bg" : "$muted";
+    nodes.push({ circle: [cx, cy + 1, 4.6], fill: "#00000000", stroke: color, width: 1.5 });
+    nodes.push({ line: [cx, cy - 5.4, cx, cy - 0.4], stroke: color, width: 1.5, cap: "round" });
 }
 
 function setValue(st, did, alias, value) {
@@ -413,15 +516,26 @@ function action(input) {
     if (!st) return reply(input, st);
     if (act.lastWrite) return reply(input, st);
 
-    var kind = id.charAt(0);
-    var rest = id.slice(1);
-    if (kind === "s") rest = id.slice(2);
+    var devices = orderDevices(st.devices);
+    var panels = pickPanels(devices);
+    var ac = null;
+    for (var a = 0; a < devices.length; a++) {
+        if (devices[a].kind === "ac" && devices[a].online) { ac = devices[a]; break; }
+    }
 
-    if (kind === "s") {
-        // 场景：先按场景自己声明要改哪些设备，把画面立刻铺上，再真正下发。
+    function send(device, set, key) {
+        return reply(input, st, {
+            pending: pending,
+            request: { key: key, method: "POST", body: { did: device.did, model: device.model, set: set } }
+        });
+    }
+
+    // 场景
+    if (id.indexOf("s_") === 0) {
+        var sid = id.slice(2);
         var scene = null;
         for (var si = 0; si < (st.scenes || []).length; si++) {
-            if (st.scenes[si].id === rest) { scene = st.scenes[si]; break; }
+            if (st.scenes[si].id === sid) { scene = st.scenes[si]; break; }
         }
         var changes = (scene && scene.changes) || {};
         for (var did in changes) {
@@ -435,103 +549,126 @@ function action(input) {
         }
         return reply(input, st, {
             pending: pending,
-            lastScene: { id: rest, t: now },
-            request: { key: "scene", method: "POST", body: { id: rest } }
+            lastScene: { id: sid, t: now },
+            request: { key: "scene", method: "POST", body: { id: sid } }
         });
     }
 
-    if (kind === "l") {
-        // 灯：卡片上半区点按开关，下半区拖亮度。
-        var li = parseInt(rest.slice(1), 10);
-        var ldev = orderDevices(st.devices)[li];
-        if (!ldev) return reply(input, st);
-        var lnext = !isOn(ldev);
-        var lset = { on: lnext };
-        if (lnext && brightnessOf(ldev) === 0) lset.brightness = 60;
-        if (lnext && brightnessOf(ldev) === 0) setValue(st, ldev.did, "brightness", 60);
-        setValue(st, ldev.did, "on", lnext);
-        markPending(pending, ldev.did, lset, now);
-        return reply(input, st, {
-            pending: pending,
-            request: { key: "control", method: "POST", body: { did: ldev.did, model: ldev.model, set: lset } }
-        });
+    // 灯带 / 台灯
+    if (id === "p1" && panels.strip) {
+        var sOn = !isOn(panels.strip);
+        setValue(st, panels.strip.did, "on", sOn);
+        markPending(pending, panels.strip.did, { on: sOn }, now);
+        return send(panels.strip, { on: sOn }, "control");
+    }
+    if (id === "p2" && panels.lamp) {
+        var lOn = !isOn(panels.lamp);
+        setValue(st, panels.lamp.did, "on", lOn);
+        markPending(pending, panels.lamp.did, { on: lOn }, now);
+        return send(panels.lamp, { on: lOn }, "control");
+    }
+    if (id === "r1" && panels.strip) {
+        var beat = !rhythmOf(st, panels.strip);
+        var arr = [];
+        for (var ri = 0; ri < (st.rhythm || []).length; ri++) {
+            if (st.rhythm[ri] !== panels.strip.did) arr.push(st.rhythm[ri]);
+        }
+        if (beat) arr.push(panels.strip.did);
+        st.rhythm = arr;
+        if (beat) {
+            setValue(st, panels.strip.did, "on", true);
+            markPending(pending, panels.strip.did, { on: true }, now);
+        }
+        var out = reply(input, st, { pending: pending });
+        out.request = { key: "rhythm", method: "POST", body: {
+            did: panels.strip.did, model: panels.strip.model,
+            on: beat, base: brightnessOf(panels.strip)
+        } };
+        return out;
+    }
+    if (id === "a1" || id === "a2" || id === "a3") {
+        var lv = id === "a1" ? 30 : (id === "a2" ? 60 : 100);
+        if (!panels.strip) return reply(input, st);
+        setValue(st, panels.strip.did, "brightness", lv);
+        setValue(st, panels.strip.did, "on", true);
+        markPending(pending, panels.strip.did, { brightness: lv, on: true }, now);
+        return send(panels.strip, { on: true, brightness: lv }, "control");
     }
 
-    var up = false;
-    var index = rest;
-    if (kind === "t") {
-        up = rest.slice(-1) === "u";
-        index = rest.slice(0, -1);
+    // 空调
+    if (id === "k1" && ac) {
+        var acOn = !isOn(ac);
+        setValue(st, ac.did, "on", acOn);
+        markPending(pending, ac.did, { on: acOn }, now);
+        return send(ac, { on: acOn }, "control");
     }
-    if (kind === "b") {
-        var mark = id.indexOf("@");
-        if (mark === -1) return reply(input, st);
-        index = id.slice(1, mark);
-    }
-    var i = parseInt(index, 10);
-    var devices = orderDevices(st.devices);
-    if (!(i >= 0 && i < devices.length)) return reply(input, st);
-    var device = devices[i];
-
-    if (kind === "t") {
-        var temp = Number(device.values && device.values.target_temp);
-        if (!(temp >= 16)) temp = 26;
-        temp = Math.round(temp) + (up ? 1 : -1);
-        if (temp < 16) temp = 16;
-        if (temp > 30) temp = 30;
-        setValue(st, device.did, "target_temp", temp);
-        markPending(pending, device.did, { target_temp: temp }, now);
-        return reply(input, st, {
-            pending: pending,
-            request: { key: "control", method: "POST", body: { did: device.did, model: device.model, set: { target_temp: temp } } }
-        });
+    if ((id === "k2" || id === "k3") && ac) {
+        var t = Number(ac.values && ac.values.target_temp);
+        if (!(t >= 16)) t = 26;
+        t = Math.round(t) + (id === "k3" ? 1 : -1);
+        t = Math.round(clamp(t, 16, 30));
+        setValue(st, ac.did, "target_temp", t);
+        markPending(pending, ac.did, { target_temp: t }, now);
+        return send(ac, { target_temp: t }, "control");
     }
 
-    if (kind === "g") {
-        var lane = rest.slice(-1);
-        var gi = parseInt(rest.slice(0, -1), 10);
-        var gangDevice = devices[gi];
-        if (!gangDevice) return reply(input, st);
+    // 滑块：b1 灯带亮度、b2 台灯亮度、c2 台灯冷暖
+    if (id.charAt(0) === "b" || id.charAt(0) === "c") {
+        var at = id.indexOf("@");
+        if (at < 0) return reply(input, st);
+        var t0 = parseFloat(id.slice(at + 1));
+        if (!(t0 >= 0 && t0 <= 1)) return reply(input, st);
+        var device = null;
+        var change = {};
+        if (id.charAt(0) === "b" && id.charAt(1) === "1" && panels.strip) {
+            device = panels.strip;
+            change = { brightness: Math.max(1, Math.round(t0 * 100)), on: t0 > 0.02 };
+        } else if (id.charAt(0) === "b" && id.charAt(1) === "2" && panels.lamp) {
+            device = panels.lamp;
+            change = { brightness: Math.max(1, Math.round(t0 * 100)), on: t0 > 0.02 };
+        } else if (id.charAt(0) === "c" && id.charAt(1) === "2" && panels.lamp) {
+            device = panels.lamp;
+            change = { color_temp: Math.round(2500 + t0 * 2300) };
+        }
+        if (!device) return reply(input, st);
+        for (var key in change) {
+            if (Object.prototype.hasOwnProperty.call(change, key)) setValue(st, device.did, key, change[key]);
+        }
+        markPending(pending, device.did, change, now);
+        var meta = (input.storage && input.storage.meta) || {};
+        var slot = id.split("@")[0];
+        var res = reply(input, st, { pending: pending });
+        res.storage.meta = meta;
+        if (!(meta[slot] && now - meta[slot] < SLIDE_MS)) {
+            meta[slot] = now;
+            res.request = { key: "control", method: "POST",
+                body: { did: device.did, model: device.model, set: change } };
+        }
+        return res;
+    }
+
+    // 通用开关 / 双控
+    var i = parseInt(id.slice(1), 10);
+    if (id.charAt(0) === "g") {
+        var lane = id.slice(-1);
+        var gi = parseInt(id.slice(1, -1), 10);
+        var gdev = devices[gi];
+        if (!gdev) return reply(input, st);
         var gAlias = lane === "a" ? "on" : "on_2";
-        var gNext = !(gangDevice.values && gangDevice.values[gAlias]);
+        var gNext = !(gdev.values && gdev.values[gAlias]);
         var gSet = {};
         gSet[gAlias] = gNext;
-        setValue(st, gangDevice.did, gAlias, gNext);
-        markPending(pending, gangDevice.did, gSet, now);
-        return reply(input, st, {
-            pending: pending,
-            request: { key: "control", method: "POST", body: { did: gangDevice.did, model: gangDevice.model, set: gSet } }
-        });
+        setValue(st, gdev.did, gAlias, gNext);
+        markPending(pending, gdev.did, gSet, now);
+        return send(gdev, gSet, "control");
     }
-
-    if (kind === "d") {
-        var next = !isOn(device);
-        setValue(st, device.did, "on", next);
-        markPending(pending, device.did, { on: next }, now);
-        return reply(input, st, {
-            pending: pending,
-            request: { key: "control", method: "POST", body: { did: device.did, model: device.model, set: { on: next } } }
-        });
-    }
-
-    if (kind === "b") {
-        var at = id.indexOf("@");
-        if (at === -1) return reply(input, st);
-        var v = parseFloat(id.slice(at + 1));
-        if (!(v >= 0 && v <= 1)) return reply(input, st);
-        var pct = Math.round(v * 100);
-        setValue(st, device.did, "brightness", pct);
-        if (pct > 0) setValue(st, device.did, "on", true);
-        markPending(pending, device.did, pct > 0 ? { brightness: pct, on: true } : { brightness: pct }, now);
-        var meta = (input.storage && input.storage.meta) || {};
-        var key = "b" + i;
-        var out = reply(input, st, { pending: pending });
-        out.storage.meta = meta;
-        if (!(meta[key] && now - meta[key] < SLIDE_MS)) {
-            meta[key] = now;
-            out.request = { key: "control", method: "POST", body: { did: device.did, model: device.model, set: { brightness: pct } } };
-        }
-        return out;
+    if (id.charAt(0) === "t") {
+        var dev = devices[i];
+        if (!dev) return reply(input, st);
+        var next = !isOn(dev);
+        setValue(st, dev.did, "on", next);
+        markPending(pending, dev.did, { on: next }, now);
+        return send(dev, { on: next }, "control");
     }
 
     return reply(input, st);
