@@ -755,7 +755,7 @@ function action(input) {
         return reply(input, st, {
             pending: pending,
             request: { key: "audio", method: "POST",
-                body: { on: turnOn, did: aud.did, model: aud.model, min: 16, max: 100, sens: 1.0 } }
+                body: { on: turnOn, did: aud.did, model: aud.model, min: 22, max: 100, sens: 1.0 } }
         });
     }
 
