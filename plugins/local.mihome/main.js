@@ -106,6 +106,13 @@ function audioTargetOf(device) {
     return !!AUDIO_STATE.on && AUDIO_STATE.did === device.did;
 }
 
+// 动作每次都是新的求值环境，模块级 AUDIO_STATE 还是初始值，
+// 所以点击判定必须从当前 st 里读，不能用全局变量。
+function audioOnFor(st, device) {
+    var a = (st && st.audio) || { on: false, did: "" };
+    return !!a.on && a.did === device.did;
+}
+
 // 点击「呼吸」后宿主会立刻用旧快照重绘，桥那边要等下一次 /state 才跟得上。
 // 所以把刚点下的状态记在 meta 里顶住，直到快照追平或超时。
 var AUDIO_INTENT_MS = 9000;
@@ -740,7 +747,7 @@ function action(input) {
             device = devices[parseInt(slot.slice(2), 10)];
             if (!device) return reply(input, st);
             // 拖亮度就是在接管这盏灯，桥那边会停掉呼吸，这里同步熄掉按钮。
-            if (audioTargetOf(device)) {
+            if (audioOnFor(st, device)) {
                 st.audio = { on: false, did: "" };
                 meta.audio = { on: false, did: "", t: now };
             }
@@ -765,7 +772,7 @@ function action(input) {
         var gpidx = parseInt(id.slice(2), 10);
         var gpdev = devices[gpidx];
         if (!gpdev) return reply(input, st);
-        if (audioTargetOf(gpdev)) {
+        if (audioOnFor(st, gpdev)) {
             st.audio = { on: false, did: "" };
             meta.audio = { on: false, did: "", t: now };
         }
@@ -775,7 +782,7 @@ function action(input) {
         var auidx = parseInt(id.slice(2), 10);
         var aud = devices[auidx];
         if (!aud) return reply(input, st);
-        var turnOn = !audioTargetOf(aud);
+        var turnOn = !audioOnFor(st, aud);
         st.audio = { on: turnOn, did: turnOn ? aud.did : "" };
         meta.audio = { on: turnOn, did: st.audio.did, t: now };
         if (turnOn) setValue(st, aud.did, "on", true);
