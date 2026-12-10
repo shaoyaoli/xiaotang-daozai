@@ -7,13 +7,13 @@
     "background": "#C86A34"
   },
   "author": "31412",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "runtime": "js",
   "entry": "main.js",
   "cover": "cover.png",
   "owner": "status",
-  "capabilities": ["status.page", "status.canvas", "action", "timer", "storage"],
+  "capabilities": ["status.page", "status.canvas", "action", "timer", "storage", "settings"],
   "refreshSeconds": 5,
   "dataVersion": 1,
   "permissions": {
@@ -31,5 +31,35 @@
     "components": [{ "type": "canvas" }],
     "style": { "accent": "#C86A34", "density": "compact", "surface": "plain" }
   },
-  "settings": []
+  "settings": [
+    {
+      "key": "sens",
+      "label": "呼吸灵敏度",
+      "type": "number",
+      "min": 0.5,
+      "max": 4,
+      "step": 0.1,
+      "default": "2.0"
+    },
+    {
+      "key": "floor",
+      "label": "呼吸最暗亮度",
+      "type": "number",
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "unit": "%",
+      "default": "5"
+    },
+    {
+      "key": "quiet",
+      "label": "静音多久算空闲",
+      "type": "number",
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "unit": "秒",
+      "default": "3"
+    }
+  ]
 }

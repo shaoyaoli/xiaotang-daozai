@@ -620,6 +620,16 @@ function summary(st) {
     };
 }
 
+// 设置页里的数字项都是字符串，读不到或越界时退回默认值。
+function numSetting(input, key, fallback, lo, hi) {
+    var raw = input && input.settings ? input.settings[key] : null;
+    var v = parseFloat(raw);
+    if (!isFinite(v)) v = fallback;
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    return v;
+}
+
 function reply(input, st, extra) {
     var old = input.storage || {};
     var meta = old.meta || {};
@@ -789,7 +799,11 @@ function action(input) {
         return reply(input, st, {
             pending: pending,
             request: { key: "audio", method: "POST",
-                body: { on: turnOn, did: aud.did, model: aud.model, min: 5, max: 100, sens: 2.0 } }
+                body: { on: turnOn, did: aud.did, model: aud.model,
+                    min: numSetting(input, "floor", 5, 1, 60),
+                    max: 100,
+                    sens: numSetting(input, "sens", 2.0, 0.5, 4),
+                    quiet: numSetting(input, "quiet", 3, 1, 60) } }
         });
     }
 
