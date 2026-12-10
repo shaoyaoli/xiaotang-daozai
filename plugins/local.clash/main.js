@@ -114,6 +114,33 @@ function summary(st) {
     };
 }
 
+// 收起后岛上的小地球：走代理时带经纬线，直连时一道斜杠，桥没响应时淡掉。
+function pinnedNodes(st, cx, cy) {
+    var on = !!(st && st.on);
+    var tone = !st ? "$dim" : (on ? "$accent" : "$muted");
+    var opacity = st ? 1 : 0.55;
+    var r = 8.2;
+    function n(v) { return Math.round(v * 10) / 10; }
+    var nodes = [];
+    nodes.push({ circle: [cx, cy, r], stroke: tone, width: 1.6, opacity: opacity });
+    if (on) {
+        nodes.push({ line: [n(cx - r), cy, n(cx + r), cy], stroke: tone, width: 1.3, opacity: opacity });
+        nodes.push({ path: "M" + cx + " " + n(cy - r) + " Q" + n(cx + r * 0.72) + " " + cy + " " + cx + " " + n(cy + r), stroke: tone, width: 1.3, opacity: opacity });
+        nodes.push({ path: "M" + cx + " " + n(cy - r) + " Q" + n(cx - r * 0.72) + " " + cy + " " + cx + " " + n(cy + r), stroke: tone, width: 1.3, opacity: opacity });
+    } else if (st) {
+        nodes.push({ line: [n(cx - 5.8), n(cy + 5.8), n(cx + 5.8), n(cy - 5.8)], stroke: tone, width: 1.7, opacity: opacity, cap: "round" });
+    }
+    return nodes;
+}
+
+function buildPinned(input, st) {
+    var out = { canvas: { width: 24, nodes: pinnedNodes(st, 12, 11) } };
+    if (input && input.supports_pinned_side_canvas === true) {
+        out.side_canvas = { width: 30, nodes: pinnedNodes(st, 15, 11) };
+    }
+    return out;
+}
+
 function reply(input, st, extra) {
     var old = input.storage || {};
     var storage = {
@@ -123,6 +150,7 @@ function reply(input, st, extra) {
     var out = {
         status: summary(st),
         canvas: buildCanvas(st),
+        pinned: buildPinned(input, st),
         storage: storage
     };
     if (extra && extra.request) out.request = extra.request;
