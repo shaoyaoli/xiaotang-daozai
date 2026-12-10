@@ -120,14 +120,21 @@ function card(nodes, x, y, w, h, color, r, stroke) {
     nodes.push({ rect: [x + 0.5, y + 0.5, w - 1, h - 1], r: rad - 0.5, stroke: a(color, stroke === undefined ? 0.16 : stroke), width: 1 });
 }
 
+// 坐标保留一位小数：宿主对插件输出有 64 KiB 上限，多点曲线很容易超
+function r1(v) {
+    return Math.round(v * 10) / 10;
+}
+
 // 一条曲线：向基线渐隐的面积（顶部带色、到基线全透明）+ 三层霓虹，线芯按系统性能再加一点白
-function line(nodes, pts, areaBase, color, width, grad) {
+function line(nodes, pts, areaBase, color, width, grad, glow) {
     if (!pts || pts.length < 2) return null;
     if (areaBase !== null && areaBase !== undefined && grad) {
         nodes.push({ points: pts, area: areaBase, fill: grad });
     }
-    nodes.push({ points: pts, stroke: a(color, 0.035), width: width * 4.2 });
-    nodes.push({ points: pts, stroke: a(color, 0.1), width: width * 2 });
+    if (glow !== false) {
+        nodes.push({ points: pts, stroke: a(color, 0.035), width: width * 4.2 });
+        nodes.push({ points: pts, stroke: a(color, 0.1), width: width * 2 });
+    }
     nodes.push({ points: pts, stroke: mix(color, "#FFFFFF", 0.16), width: width, cap: "round" });
     return pts[pts.length - 1];
 }
@@ -143,7 +150,7 @@ function project(series, ts, rect, maxAbs, symmetric) {
     var pts = [];
     for (var i = 0; i < series.length && i < ts.length; i++) {
         var f = clamp(n(series[i], 0) / maxAbs, -1, 1);
-        pts.push([x0 + w * (ts[i] / 86400), base - half * f]);
+        pts.push([r1(x0 + w * (ts[i] / 86400)), r1(base - half * f)]);
     }
     return { pts: pts, base: base };
 }
@@ -173,7 +180,7 @@ function sparkPts(ts, series, rect, maxAbs) {
     var out = [];
     for (var i = 0; i < m; i += step) {
         var f = clamp(n(series[i], 0) / maxAbs, -1, 1);
-        out.push([rect[0] + rect[2] * (ts[i] / 86400), rect[1] + rect[3] / 2 - (rect[3] / 2 - 1) * f]);
+        out.push([r1(rect[0] + rect[2] * (ts[i] / 86400)), r1(rect[1] + rect[3] / 2 - (rect[3] / 2 - 1) * f)]);
     }
     return out;
 }
@@ -287,16 +294,18 @@ function buildCanvas(st, sel) {
             text: mt.key === "all" ? "四条曲线" : mt.text,
             at: [tx + 8, 33], size: mt.key === "all" ? 9.5 : 12.5, weight: 700, fill: INK, max_width: tabW - 12
         });
-        if (mt.series && ts.length > 2) {
-            var selfMax = Math.max(0.3, peakOf(mt.series));
-            var sp = sparkPts(ts, mt.series, [tx + 7, 37, tabW - 14, 7], selfMax);
+        if (ts.length > 2) {
+            // 四路没有自己的序列，用负载的形状占一个位，让五张页签节点数一致
+            var sparkSeries = mt.series || S.load;
+            var selfMax = Math.max(0.3, peakOf(sparkSeries));
+            var sp = sparkPts(ts, sparkSeries, [tx + 7, 37, tabW - 14, 7], selfMax);
             nodes.push({
                 points: sp, area: 44,
                 fill: { linear: [[0, 37], [0, 44]], stops: [[0, a(tabColor, 0.3 * (on ? 1 : 0))], [1, a(tabColor, 0)]] }
             });
             nodes.push({ points: sp, stroke: a(tabColor, 0.5 + 0.5 * (on ? 1 : 0)), width: 1, cap: "round" });
         }
-        nodes.push({ rect: [tx, 0, tabW, TAB_H], r: 9, fill: "#FFFFFF06", hit: { action: "sel-" + mt.key } });
+        nodes.push({ id: "tab-" + mt.key, rect: [tx, 0, tabW, TAB_H], r: 9, fill: "#FFFFFF06", hit: { action: "sel-" + mt.key } });
     }
 
     // ---- 详情：不套卡片，直接落在页面底色上，只用一条 GRID 竖线分左右（照系统性能）
@@ -381,7 +390,7 @@ function buildCanvas(st, sel) {
         var grad = pick.symmetric
             ? { linear: [[0, plot[1]], [0, plot[1] + plot[3]]], stops: [[0, a(sc, 0.20)], [0.5, a(sc, 0.015)], [1, a(sc, 0.20)]] }
             : { linear: [[0, plot[1]], [0, plot[1] + plot[3]]], stops: [[0, a(sc, 0.30)], [0.55, a(sc, 0.10)], [1, a(sc, 0)]] };
-        var end = line(nodes, pr.pts, pr.base, sc, pick.key === "all" ? 0.75 : 0.65, grad);
+        var end = line(nodes, pr.pts, pr.base, sc, pick.key === "all" ? 0.75 : 0.65, grad, pick.key !== "all");
         if (end && s === seriesList.length - 1) lastDot = [end, sc];
     }
     if (lastDot) nodes.push({ circle: [lastDot[0][0], lastDot[0][1], 2.2], fill: lastDot[1] });
@@ -409,11 +418,11 @@ function buildCanvas(st, sel) {
         at: [11, by + 279], size: 8, fill: FAINT, max_width: W - 22
     });
 
+    // 临时探针：左上统计区一块透明热区，用来分辨"第 5 个热区不注册"还是"右侧区域点不到"
     return {
         height: VIEW,
         nodes: [{
             clip: [0, 0, W, VIEW],
-            scroll: { axis: "y", content: Math.max(VIEW, by + BODY_H) },
             group: nodes
         }]
     };
