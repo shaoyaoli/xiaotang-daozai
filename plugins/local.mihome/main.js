@@ -466,42 +466,45 @@ function deviceArea(items, y, nodes) {
     }
 
     var rowWidth = WIDTH - PAD * 2;
-    var cursor = PAD;
-    var top = y;
-    var rowBottom = y;
 
-    // 同一行里卡片高度不一样（台灯 110、双控 74），行底要取这一行里最高那张的底边，
-    // 否则后放的矮卡会把行底拉回去，下一行就压到高卡身上。
-    function place(cells, height, draw) {
-        var w = cells === 2 ? CELL * 2 + GAP : CELL;
-        if (cursor !== PAD && cursor + w > PAD + rowWidth + 0.5) {
-            cursor = PAD;
-            top = rowBottom + GAP;
-        }
-        draw(cursor, top, w, height);
-        if (top + height > rowBottom) rowBottom = top + height;
-        cursor += w + GAP;
-        if (cursor > PAD + rowWidth - 0.5) {
-            cursor = PAD;
-            top = rowBottom + GAP;
-        }
-    }
-
-    if (lamp) {
-        place(2, LAMP_H, function (x, t, w, h) { lampCard(lamp.device, lamp.index, x, t, w, h, nodes); });
-    }
-    if (gang) {
-        place(1, TILE_H, function (x, t, w, h) { gangCard(gang.device, gang.index, x, t, w, h, nodes); });
-    }
-    if (group) {
-        place(2, GROUP_H, function (x, t, w, h) { groupCard(group.device, group.index, x, t, w, h, nodes); });
-    }
+    // 先排好这一屏有哪些卡、各占几格，再按行切分：同一行的卡统一取该行最高的高度，
+    // 这样台灯/双控、灯组/氛围灯 四张卡的上下边是齐的，不会一眼看上去是错位的。
+    var cells = [];
+    if (lamp) cells.push({ cells: 2, h: LAMP_H, kind: "lamp", item: lamp });
+    if (gang) cells.push({ cells: 1, h: TILE_H, kind: "gang", item: gang });
+    if (group) cells.push({ cells: 2, h: GROUP_H, kind: "group", item: group });
     for (var s = 0; s < singles.length; s++) {
-        (function (item) {
-            place(1, TILE_H, function (x, t, w, h) { tile(item.device, item.index, x, t, w, h, nodes); });
-        })(singles[s]);
+        cells.push({ cells: 1, h: TILE_H, kind: "tile", item: singles[s] });
     }
-    return rowBottom + GAP;
+
+    var rows = [];
+    var row = [];
+    var used = 0;
+    for (var c0 = 0; c0 < cells.length; c0++) {
+        var cw0 = cells[c0].cells === 2 ? CELL * 2 + GAP : CELL;
+        if (used > 0 && used + cw0 > rowWidth + 0.5) { rows.push(row); row = []; used = 0; }
+        row.push(cells[c0]);
+        used += cw0 + GAP;
+    }
+    if (row.length) rows.push(row);
+
+    for (var r = 0; r < rows.length; r++) {
+        var line = rows[r];
+        var hh = 0;
+        for (var k = 0; k < line.length; k++) if (line[k].h > hh) hh = line[k].h;
+        var cx = PAD;
+        for (var k2 = 0; k2 < line.length; k2++) {
+            var c = line[k2];
+            var cw = c.cells === 2 ? CELL * 2 + GAP : CELL;
+            if (c.kind === "lamp") lampCard(c.item.device, c.item.index, cx, y, cw, hh, nodes);
+            else if (c.kind === "gang") gangCard(c.item.device, c.item.index, cx, y, cw, hh, nodes);
+            else if (c.kind === "group") groupCard(c.item.device, c.item.index, cx, y, cw, hh, nodes);
+            else tile(c.item.device, c.item.index, cx, y, cw, hh, nodes);
+            cx += cw + GAP;
+        }
+        y += hh + GAP;
+    }
+    return y;
 }
 
 // 灯组：整组开关、整组亮度，再加一个「呼吸」——电脑正在放的音乐有多响，亮度就跟着起伏。
@@ -545,22 +548,26 @@ function groupCard(device, idx, x, y, w, h, nodes) {
     } else {
         level = clamp(pct / 100, 0, 1);
     }
-    // 拉通整张卡，高度比原来细三分之一。
-    var abrX = railX;
+    // 「呼吸」：文字做成滑条前面的按钮，后面一条拉通到底；开着的时候整条变黄，关掉回原样。
     var abrY = y + 64;
-    var abrW = railW;
     var abrH = 17;
+    var tagW = 52;
+    nodes.push({ id: "aut" + idx, rect: [railX, abrY, tagW, abrH], r: abrH / 2,
+        fill: audio ? "#FFC239" : "$track", animate: EASE,
+        hit: { action: "au" + idx } });
+    nodes.push({ text: "呼吸", at: [railX + tagW / 2, abrY + 12], size: 9, weight: audio ? 600 : 500,
+        align: "center", color: audio ? "$bg" : "$muted", animate: EASE });
+
+    var abrX = railX + tagW + 6;
+    var abrW = railW - tagW - 6;
     var fillW = Math.max(abrW * level, 0.01);
     nodes.push({ id: "abr" + idx, rect: [abrX, abrY, abrW, abrH], r: abrH / 2,
         fill: "$track", animate: EASE,
         hit: { action: "au" + idx } });
     nodes.push({ id: "abf" + idx, rect: [abrX, abrY, fillW, abrH],
-        r: Math.min(abrH / 2, fillW / 2), fill: "$accent", animate: GLIDE,
+        r: Math.min(abrH / 2, fillW / 2), fill: audio ? "#FFC239" : "$accent", animate: GLIDE,
         glow: audio ? true : undefined,
         hit: { action: "au" + idx } });
-    nodes.push({ text: "呼吸", at: [abrX + abrW / 2, abrY + 12], size: 9, weight: audio ? 600 : 500,
-        align: "center", color: fillW > 44 ? "$bg" : (audio ? "$text" : "$muted"),
-        animate: GLIDE });
 }
 
 // 台灯：亮度 + 色温两条滑块，值直接写在滑轨上。
