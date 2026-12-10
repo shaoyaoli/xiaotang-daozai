@@ -1,0 +1,32 @@
+{
+  "id": "local.siseli",
+  "name": "光伏",
+  "titleAccent": "伏",
+  "navigationIcon": {
+    "path": "M12 7C14.76 7 17 9.24 17 12C17 14.76 14.76 17 12 17C9.24 17 7 14.76 7 12C7 9.24 9.24 7 12 7ZM12 1V4M12 20V23M1 12H4M23 12H20M4.4 4.4L6.5 6.5M17.5 17.5L19.6 19.6M19.6 4.4L17.5 6.5M6.5 17.5L4.4 19.6",
+    "background": "#E8A33D"
+  },
+  "author": "31412",
+  "version": "1.0.0",
+  "api": 1,
+  "runtime": "js",
+  "entry": "main.js",
+  "cover": "cover.png",
+  "owner": "status",
+  "capabilities": ["status.page", "status.canvas", "timer", "storage"],
+  "refreshSeconds": 10,
+  "dataVersion": 1,
+  "permissions": {
+    "source.read": "loopback"
+  },
+  "loopbackDefaultUrl": "http://127.0.0.1:48770/state",
+  "statusLayout": {
+    "components": [{ "type": "canvas" }],
+    "style": {
+      "accent": "#E8A33D",
+      "density": "compact",
+      "surface": "plain"
+    }
+  },
+  "settings": []
+}
