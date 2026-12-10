@@ -565,7 +565,8 @@ function groupCard(device, idx, x, y, w, h, nodes) {
         fill: "$track", animate: EASE,
         hit: { action: "au" + idx } });
     nodes.push({ id: "abf" + idx, rect: [abrX, abrY, fillW, abrH],
-        r: Math.min(abrH / 2, fillW / 2), fill: audio ? "#FFC239" : "$accent", animate: GLIDE,
+        r: Math.min(abrH / 2, fillW / 2), fill: audio ? "#FFC239" : "$accent",
+        animate: audio ? GLIDE : EASE,
         glow: audio ? true : undefined,
         hit: { action: "au" + idx } });
 }
@@ -632,7 +633,7 @@ function gangCard(device, idx, x, y, w, h, nodes) {
             fill: gOn && online ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
             hit: { action: "g" + idx + (k === 0 ? "a" : "b") }
         });
-        nodes.push({ text: k === 0 ? "一路" : "二路", at: [bx + pw / 2, y + h - 18], size: 10,
+        nodes.push({ text: k === 0 ? "主灯" : "射灯", at: [bx + pw / 2, y + h - 18], size: 10,
             align: "center", color: gOn && online ? "$bg" : "$dim" });
     }
 }
