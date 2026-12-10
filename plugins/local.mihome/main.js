@@ -38,10 +38,19 @@ function parseState(source) {
     }
 }
 
+function copyHeater(h) {
+    if (!h) return null;
+    var out = {};
+    for (var k in h) {
+        if (Object.prototype.hasOwnProperty.call(h, k)) out[k] = h[k];
+    }
+    return out;
+}
+
 function clone(st) {
     if (!st) return null;
     var out = { logged_in: st.logged_in, login: st.login, error: st.error, devices: [], scenes: [],
-        audio: st.audio || { on: false, did: "" } };
+        audio: st.audio || { on: false, did: "" }, heater: copyHeater(st.heater) };
     for (var si = 0; si < (st.scenes || []).length; si++) out.scenes.push(st.scenes[si]);
     for (var i = 0; i < (st.devices || []).length; i++) {
         var d = st.devices[i];
@@ -263,6 +272,10 @@ function buildCanvas(st, meta, now) {
         used[ac.did] = true;
     }
 
+    var heater = st.heater && st.heater.online && st.heater.target_temperature !== null &&
+        st.heater.target_temperature !== undefined ? st.heater : null;
+    if (heater) y = heaterCard(heater, y, nodes);
+
     var rest = [];
     for (var j = 0; j < devices.length; j++) {
         if (!used[devices[j].did]) rest.push({ device: devices[j], index: j });
@@ -406,6 +419,35 @@ function acCard(device, y, nodes) {
     circleButton(nodes, "acup", x + 304, y + 34, "＋", "$track", "$text", { action: "k3" });
     powerCircle(nodes, "acpw", x + 344, y + 34, on, { action: "k1" });
     return y + h + 12;
+}
+
+// 热水器（美的，走局域网 6444）：目标水温可加减，右侧开关机。
+function heaterCard(h, y, nodes) {
+    var hgt = 68;
+    var x = PAD;
+    var w = WIDTH - PAD * 2;
+    var on = !!h.power;
+    var target = num(h.target_temperature, 45);
+    var nowTemp = h.current_temperature;
+
+    nodes.push({ id: "ht", rect: [x, y, w, hgt], r: 22, fill: "$card", animate: EASE });
+    if (on) nodes.push({ id: "hgl", rect: [x, y, w, hgt], r: 22, fill: "$accent", opacity: 0.14, animate: EASE });
+    nodes.push({ text: h.name || "热水器", at: [x + INNER, y + 22], size: 11, color: "$muted", max_width: 90 });
+    nodes.push({ text: Math.round(target) + "°", at: [x + INNER, y + 52], size: 24, weight: 600,
+        color: on ? "$text" : "$dim" });
+
+    var note = nowTemp === null || nowTemp === undefined ? "" : "现 " + Math.round(nowTemp) + "°";
+    if (h.heating) note += (note ? " · " : "") + "加热中";
+    else if (h.keep_warm) note += (note ? " · " : "") + "保温";
+    if (note) {
+        nodes.push({ text: note, at: [x + INNER + 56, y + 54], size: 11,
+            color: h.heating ? "$text" : "$muted", max_width: 150 });
+    }
+
+    circleButton(nodes, "hdn", x + 268, y + 34, "−", "$track", "$text", { action: "hdn" });
+    circleButton(nodes, "hup", x + 304, y + 34, "＋", "$track", "$text", { action: "hup" });
+    powerCircle(nodes, "hpw", x + 344, y + 34, on, { action: "hp" });
+    return y + hgt + 12;
 }
 
 // 第一排：台灯占两格、双控一格；灯组也占两格（开关＋亮度＋音频呼吸）。
@@ -744,6 +786,23 @@ function action(input) {
         var sw = parseInt(id.charAt(1), 10);
         if (!(sw >= 0 && sw < SWATCHES.length)) return reply(input, st);
         return commit(strip, { color: SWATCHES[sw][1], on: true });
+    }
+
+    // 热水器：加/减目标水温、开关机
+    if ((id === "hp" || id === "hdn" || id === "hup") && st.heater) {
+        var hdev = st.heater;
+        var hset = {};
+        if (id === "hp") {
+            hset = { power: !hdev.power };
+        } else {
+            var hcur = num(hdev.target_temperature, 45);
+            var hlo = num(hdev.temperature_min, 30);
+            var hhi = num(hdev.temperature_max, 75);
+            hset = { target_temperature: Math.round(clamp(hcur + (id === "hup" ? 1 : -1), hlo, hhi)) };
+        }
+        if ("power" in hset) hdev.power = hset.power;
+        if ("target_temperature" in hset) hdev.target_temperature = hset.target_temperature;
+        return reply(input, st, { request: { key: "control", method: "POST", body: { heater: { set: hset } } } });
     }
 
     // 空调
