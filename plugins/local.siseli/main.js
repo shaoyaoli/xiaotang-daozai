@@ -318,10 +318,9 @@ function buildCanvas(st, sel) {
         nodes.push({ id: "tab-" + mt.key, rect: [tx, 0, tabW, TAB_H], r: 9, fill: "#FFFFFF06", hit: { action: "sel-" + mt.key } });
     }
 
-    // ---- 详情：左右两栏，只用一条 GRID 竖线分隔（照系统性能），不再有横向分隔线
+    // ---- 详情：左右两栏，分隔线不另画，直接借用曲线左边界那根 00 时刻竖线
     var by = BODY_Y;
     var color = pick.key === "all" ? C_PV : pick.color;
-    nodes.push({ line: [100, by + 22, 100, by + 226], stroke: GRID, width: 0.8 });
     nodes.push({ circle: [2, by + 15, 2.4], fill: color });
     nodes.push({ text: pick.name + "功率", at: [9, by + 18], size: 10, fill: MUTED });
     nodes.push({
@@ -342,50 +341,50 @@ function buildCanvas(st, sel) {
             ["负载", C_LOAD, fmtKw(loadKw)]
         ];
         for (var g = 0; g < legend.length; g++) {
-            var ry = by + 44 + g * 30;
-            nodes.push({ circle: [8, ry - 4, 2.4], fill: legend[g][1] });
+            var ry = by + 54 + g * 44;
+            nodes.push({ circle: [8, ry - 4, 2.6], fill: legend[g][1] });
             nodes.push({ text: legend[g][0], at: [15, ry], size: 9, fill: MUTED });
-            nodes.push({ text: legend[g][2], at: [96, ry], size: 9.5, weight: 700, align: "right", fill: INK });
+            nodes.push({ text: legend[g][2], at: [96, ry], size: 10, weight: 700, align: "right", fill: INK });
         }
-        nodes.push({ text: "四条曲线同轴", at: [2, by + 190], size: 8, fill: FAINT });
+        nodes.push({ text: "四条曲线同轴", at: [2, by + 268], size: 8, fill: FAINT });
     } else {
-        var cx = 27;
-        var cy = by + 50;
-        var rad = 23;
-        nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: 360 }, stroke: a(color, 0.12), width: 5 });
+        var cx = 52;
+        var cy = by + 62;
+        var rad = 39;
+        nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: 360 }, stroke: a(color, 0.12), width: 7 });
         var pv01 = clamp(Math.abs(pick.pct), 0, 1);
         if (pv01 > 0.01) {
             var sweepDeg = 360 * pv01;
-            nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: color, width: 5, cap: "round" });
-            nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: a(mix(color, "#FFFFFF", 0.45), 0.55), width: 1.5, cap: "round" });
+            nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: color, width: 7, cap: "round" });
+            nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: a(mix(color, "#FFFFFF", 0.45), 0.55), width: 2, cap: "round" });
         }
-        nodes.push({ text: Math.round(pv01 * 100) + "%", at: [cx, cy + 4], size: 12, weight: 700, align: "center", fill: INK });
-        nodes.push({ text: pick.key === "batt" ? "SOC" : "占额定", at: [cx, cy + 34], size: 7, align: "center", fill: FAINT });
+        nodes.push({ text: Math.round(pv01 * 100) + "%", at: [cx, cy + 5], size: 15, weight: 700, align: "center", fill: INK });
+        nodes.push({ text: pick.key === "batt" ? "SOC" : "占额定", at: [cx, cy + rad + 15], size: 7.5, align: "center", fill: FAINT });
 
-        nodes.push({ text: "当前", at: [2, by + 100], size: 8, fill: FAINT });
+        nodes.push({ text: "当前", at: [2, by + 130], size: 8, fill: FAINT });
         var heroText = pick.big;
-        nodes.push({ text: heroText, at: [2, by + 122], size: 18, weight: 700, fill: INK });
-        var heroW = estimate(heroText, 18, 700);
-        if (pick.unit) nodes.push({ text: pick.unit, at: [2 + heroW + 3, by + 122], size: 8.5, fill: MUTED });
-        nodes.push({ text: badge, at: [2, by + 136], size: 8, fill: pick.key === "batt" && low ? HOT : MUTED });
+        nodes.push({ text: heroText, at: [2, by + 154], size: 19, weight: 700, fill: INK });
+        var heroW = estimate(heroText, 19, 700);
+        if (pick.unit) nodes.push({ text: pick.unit, at: [2 + heroW + 3, by + 154], size: 9, fill: MUTED });
+        nodes.push({ text: badge, at: [2, by + 169], size: 8, fill: pick.key === "batt" && low ? HOT : MUTED });
         for (var r = 0; r < pick.rows.length; r++) {
-            var rowY = by + 158 + r * 19;
-            nodes.push({ text: pick.rows[r][0], at: [2, rowY], size: 8, fill: MUTED });
-            nodes.push({ text: pick.rows[r][1], at: [96, rowY], size: 8.5, weight: 700, align: "right", fill: INK });
+            var rowY = by + 198 + r * 26;
+            nodes.push({ text: pick.rows[r][0], at: [2, rowY], size: 8.5, fill: MUTED });
+            nodes.push({ text: pick.rows[r][1], at: [96, rowY], size: 9.5, weight: 700, align: "right", fill: INK });
         }
     }
 
     // 右列：当天 24 小时主曲线，占版面七成多
     var px = 108;
     var plotW = W - px - 4;
-    var plot = [px, by + 30, plotW, 178];
+    var plot = [px, by + 30, plotW, 236];
     var mid = plot[1] + plot[3] / 2;
 
-    // 竖向时刻线 0/6/12/18/24：用系统性能的分隔色，不用白线
+    // 竖向时刻线 0/6/12/18/24：用系统性能的分隔色，不用白线；00 那根兼作左右栏分隔
     for (var h = 0; h <= 24; h += 6) {
         var gx = plot[0] + plot[2] * (h / 24);
-        nodes.push({ line: [gx, plot[1], gx, plot[1] + plot[3]], stroke: GRID, width: 0.8 });
-        nodes.push({ text: (h < 10 ? "0" : "") + h, at: [gx, plot[1] + plot[3] + 12], size: 8, align: h === 0 ? "left" : (h === 24 ? "right" : "center"), fill: FAINT });
+        nodes.push({ line: [gx, plot[1], gx, plot[1] + plot[3]], stroke: GRID, width: h === 0 ? 1 : 0.8 });
+        nodes.push({ text: (h < 10 ? "0" : "") + h, at: [gx, plot[1] + plot[3] + 13], size: 8, align: h === 0 ? "left" : (h === 24 ? "right" : "center"), fill: FAINT });
     }
 
     var seriesList = pick.key === "all"
@@ -411,22 +410,6 @@ function buildCanvas(st, sel) {
     if (lastDot) nodes.push({ circle: [lastDot[0][0], lastDot[0][1], 2.2], fill: lastDot[1] });
 
     nodes.push({ text: (pick.symmetric ? "±" : "") + maxAbs.toFixed(1) + " kW", at: [px, by + 24], size: 8, fill: FAINT });
-
-    // ---- 曲线下方：峰值 / 均值 / 区间 / 数据点，跟着曲线走，不再横跨整幅
-    var stats = pick.key === "all"
-        ? [["负载峰值", fmtKw(peakOf(S.load)) + " kW"], ["发电峰值", fmtKw(peakOf(S.pv)) + " kW"], ["取电峰值", fmtKw(peakOf(S.grid)) + " kW"], ["数据点", ts.length + " 个"]]
-        : [
-            ["今日峰值", fmtKw(peakOf(pick.series)) + " kW"],
-            ["今日均值", fmtKw(avgOf(pick.series)) + " kW"],
-            ["今日区间", rangeOf(pick.series)],
-            ["数据点", ts.length + " 个"]
-        ];
-    var cellW = plotW / 4;
-    for (var c = 0; c < stats.length; c++) {
-        var sx = px + cellW * c;
-        nodes.push({ text: stats[c][0], at: [sx, by + 252], size: 8, fill: MUTED });
-        nodes.push({ text: stats[c][1], at: [sx, by + 271], size: 10.5, weight: 700, fill: INK, max_width: cellW - 3 });
-    }
 
     // 临时探针：左上统计区一块透明热区，用来分辨"第 5 个热区不注册"还是"右侧区域点不到"
     return {
