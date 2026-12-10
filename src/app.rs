@@ -43,12 +43,11 @@ pub const CALENDAR_PAGE: usize = 7;
 pub const WEATHER_PAGE: usize = 8;
 pub const PERFORMANCE_PAGE: usize = 9;
 pub const BLUETOOTH_PAGE: usize = 10;
+/// 槽位保留：代理功能已搬到插件（local.clash），内置页不再显示。
 pub const PROXY_PAGE: usize = 11;
 pub const TRANSLATE_PAGE: usize = 12;
 pub(crate) const WEATHER_H: f32 = 232.0;
 pub(crate) const CALENDAR_H: f32 = 216.0;
-/// 代理页：一个系统代理开关。
-pub(crate) const PROXY_H: f32 = 68.0;
 pub const BAR_W: f32 = 163.0; // 收起药丸宽
 pub const BAR_H: f32 = 30.0; // 收起药丸高
 pub(crate) const HUD_W: f32 = 260.0;
@@ -1139,12 +1138,6 @@ pub struct App {
     pub(crate) supporters: crate::supporters::State,
     pub(crate) resident: bar::Motion,
     pub(crate) performance: crate::performance::Monitor,
-    /// Clash Verge 代理状态与控制。
-    pub(crate) proxy: crate::proxy::Proxy,
-    /// 节点列表当前翻到第几屏。
-    pub(crate) proxy_page: usize,
-    /// 点击后先按目标状态显示，等代理线程回读确认（最多 3 秒）。
-    pub(crate) proxy_pending: Option<(bool, std::time::Instant)>,
     /// 翻译：DeepSeek 流式。
     pub(crate) translate: crate::translate::Translate,
     pub(crate) resident_power: (Option<u8>,bool),
@@ -1366,7 +1359,7 @@ impl App {
             weather_source,
             updates,
             supporters: crate::supporters::State::new(model::config_dir().join("supporters")),
-            performance: Default::default(), resident: Default::default(), proxy: crate::proxy::Proxy::shared(), proxy_page: 0, proxy_pending: None, translate: crate::translate::Translate::shared(), resident_power:(None,false),
+            performance: Default::default(), resident: Default::default(), translate: crate::translate::Translate::shared(), resident_power:(None,false),
         }
     }
 
@@ -2027,7 +2020,6 @@ impl App {
         self.settings.visible_pages.get(page).copied().unwrap_or_else(||page-PAGE_NAMES.len()<self.status_page_count())
     }
     /// 代理徽标是否应显示：代理模块开启且打开了「在岛上显示」。
-    pub fn proxy_pin_active(&self)->bool {self.module_on(PROXY_PAGE) && self.settings.proxy_resident}
     /// 收信线程是否应运行：邮箱模块开启且打开了「新邮件提醒」。
     pub fn mail_active(&self)->bool {self.module_on(MAIL_PAGE) && self.settings.mail_enabled}
     /// 剪贴板监听是否应运行：置物架模块开启且打开了「记录剪贴板」。
@@ -2125,7 +2117,7 @@ impl App {
         use model::OrderedPage;
         model::ordered_pages(&settings.page_order, &settings.plugin_page_order, status_pages.iter().map(|(id, _)| id.as_str()))
             .filter_map(move |page| match page {
-                OrderedPage::Builtin(page) => settings.visible_pages[page].then_some(page),
+                OrderedPage::Builtin(page) => (settings.visible_pages[page] && page!=PROXY_PAGE).then_some(page),
                 OrderedPage::Plugin(id) => status_pages.iter().position(|(source, _)| source == id)
                     .map(|index| PAGE_NAMES.len() + index),
             })
@@ -2604,7 +2596,7 @@ impl App {
             }
             if self.page==TODO_PAGE && self.plugins.has_card(){return PH+46.0;}
         }
-        if self.page==PERFORMANCE_PAGE {crate::performance_ui::PAGE_H}else if self.page==BLUETOOTH_PAGE {194.0}else if self.page==CALENDAR_PAGE {CALENDAR_H}else if self.page==WEATHER_PAGE {WEATHER_H}else if self.page==PROXY_PAGE {PROXY_H}else if self.page==TRANSLATE_PAGE {crate::translate_ui::PAGE_H}else if self.page==6{176.0}else if self.page==5&&self.mail.open_uid.is_some(){236.0}else{PH}
+        if self.page==PERFORMANCE_PAGE {crate::performance_ui::PAGE_H}else if self.page==BLUETOOTH_PAGE {194.0}else if self.page==CALENDAR_PAGE {CALENDAR_H}else if self.page==WEATHER_PAGE {WEATHER_H}else if self.page==TRANSLATE_PAGE {crate::translate_ui::PAGE_H}else if self.page==6{176.0}else if self.page==5&&self.mail.open_uid.is_some(){236.0}else{PH}
     }
 
     // ---------------------------------------------------------------
@@ -2773,8 +2765,6 @@ impl App {
             }).collect();
             layout.reorder(&order);
         }
-        // 代理徽标固定排在最后，不参与自定义排序。
-        if self.proxy_pin_active() && 20.0<=self.resident_limit()-layout.width-12.0 {layout.append_proxy(20.0);}
         if self.pet_enabled() {
             if let Some(a)=self.notice.as_ref().filter(|_|!self.compact_notices()&&!self.open){layout.x[bar::PET]=Some(22.0-(self.notice_size(a).0+self.pet_space())/2.0);}
             else if self.island_lyrics_active() {layout.x[bar::PET]=Some(60.0-self.lyric_bar_width()/2.0);}
@@ -4408,7 +4398,6 @@ impl App {
             self.draw_quota_bar(&c,local_cx,&layout);
             if let Some(x)=layout.x[bar::PERFORMANCE] {self.performance_bar(&c,local_cx+x);}
             self.draw_wireless_bar(&c,local_cx,&layout);
-            if self.proxy_pin_active() { if let Some(x)=layout.x[bar::PROXY] { crate::proxy_ui::draw_pin(self,&c,local_cx+x); } }
             if let Some(x)=layout.x[bar::WEATHER] { self.draw_pill_weather(&c,local_cx+x,&layout); }
             #[cfg(feature="sdk-js")]
             {
@@ -4723,7 +4712,6 @@ impl App {
             // 详情页的标题带返回箭头，由页面自己画。
             BLUETOOTH_PAGE if self.wireless_focus.is_some() && self.wireless_devices.len()>1 => return,
             BLUETOOTH_PAGE => (crate::tr!("无线", "Wireless "), crate::tr!("设备", "Devices"), theme::CYAN),
-            PROXY_PAGE => (crate::tr!("系统代理", "System proxy"), "", theme::WHITE),
             TRANSLATE_PAGE => (crate::tr!("翻译", "Translate"), "", theme::CYAN),
             _ => (crate::tr!("岛仔", "Daozai "), crate::tr!("设置", "Settings"), theme::WHITE),
         };
@@ -5078,7 +5066,6 @@ impl App {
             PERFORMANCE_PAGE => self.page_performance(c),
             8 => self.page_weather(c,&actions,env,cmds),
             BLUETOOTH_PAGE => self.page_wireless(c,env),
-            PROXY_PAGE => self.page_proxy(c,cmds),
             TRANSLATE_PAGE => self.page_translate(c,cmds),
             CALENDAR_PAGE => self.page_calendar(c,header,env),
             _ => self.page_settings(c),

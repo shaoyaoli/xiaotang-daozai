@@ -80,8 +80,6 @@ mod pet;
 mod pet_expressions;
 mod bar_layout;
 pub mod performance;
-pub mod proxy;
-mod proxy_ui;
 pub mod translate;
 mod translate_ui;
 mod performance_ui;

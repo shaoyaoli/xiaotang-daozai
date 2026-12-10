@@ -17,8 +17,6 @@ pub(crate) const PET: usize = 9;
 pub(crate) const WEATHER_WIDTH: f32 = 38.0;
 pub(crate) const PERFORMANCE: usize = 10;
 pub(crate) const BLUETOOTH:usize=11;
-/// 代理状态徽标：固定追加在常驻项末尾，不参与顺序调整。
-pub(crate) const PROXY:usize=12;
 const WIDTHS: [f32; 13] = [44.0,20.0,27.0,27.0,27.0,WEATHER_WIDTH,14.0,crate::focus_bar::WIDTH,20.0,32.0,0.0,0.0,0.0];
 
 pub(crate) const DEFAULT_ORDER: [usize;9]=[BATTERY,PET,CLOCK,WEATHER,QUOTA,MUSIC,FOCUS,PERFORMANCE,BLUETOOTH];
@@ -136,10 +134,6 @@ impl Layout {
     }
     pub fn append_bluetooth(&mut self,width:f32){
         self.append_slot(BLUETOOTH,width);
-    }
-    /// 代理徽标固定追加在最右侧，排在无线设备之后。
-    pub fn append_proxy(&mut self,width:f32){
-        self.append_slot(PROXY,width);
     }
     fn append_slot(&mut self,slot:usize,width:f32){
         let extra=width+12.0;for x in self.x.iter_mut().flatten(){*x-=extra/2.0;}

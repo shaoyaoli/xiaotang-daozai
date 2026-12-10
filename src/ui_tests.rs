@@ -6907,6 +6907,32 @@ fn install_page_shortcuts_fixture(h: &mut H) {
 
 #[cfg(feature = "sdk-js")]
 #[test]
+fn bottom_shortcut_icons_navigate_to_every_visible_page() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    install_page_shortcuts_fixture(&mut h);
+    h.app.plugins.enable(SHORTCUT_FIXTURE_ID,true).unwrap();
+    h.app.settings.visible_pages=[true;13];
+    h.app.settings.page_order=std::array::from_fn(|index|index);
+    h.app.show_page(crate::app::MUSIC_PAGE);
+    for _ in 0..80 {frame_control_draw(&mut h,None,vec![]);}
+    for page in 8..crate::app::PAGE_NAMES.len() {
+        let rect=h.ctx.read_response(egui::Id::new(("card-drag",true,("page-shortcut",page))))
+            .map(|response|response.interact_rect).unwrap_or_else(||panic!("第 {page} 页图标没有命中区"));
+        let pos=rect.center();
+        frame_control_draw(&mut h,Some(pos),vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true,false] {
+            frame_control_draw(&mut h,Some(pos),vec![egui::Event::PointerButton {
+                pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default(),
+            }]);
+        }
+        for _ in 0..30 {frame_control_draw(&mut h,None,vec![]);}
+        assert_eq!(h.app.page(),page,"点第 {page} 页的图标应切过去");
+    }
+}
+
+#[cfg(feature = "sdk-js")]
+#[test]
 fn bottom_page_shortcuts_follow_the_installed_plugin_and_saved_preference() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
