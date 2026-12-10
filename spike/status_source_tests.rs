@@ -178,11 +178,11 @@ fn only_timed_loopback_status_plugins_can_use_short_refresh_intervals() -> Resul
     let mut manifest: Value = serde_json::from_str(include_str!("examples/printer-status/plugin.json"))?;
     manifest["permissions"] = json!({"source.read": "loopback"});
     let decode = |manifest: &Value| Manifest::decode(&manifest.to_string());
-    for seconds in [5, 59, 60, 86400] {
+    for seconds in [1, 5, 59, 60, 86400] {
         manifest["refreshSeconds"] = json!(seconds);
         assert_eq!(decode(&manifest)?.refresh_seconds, seconds);
     }
-    for seconds in [4, 86401] {
+    for seconds in [0, 86401] {
         manifest["refreshSeconds"] = json!(seconds);
         assert!(decode(&manifest).is_err(), "{seconds}");
     }

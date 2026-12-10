@@ -9,6 +9,8 @@ var CELL = 117;
 var GAP = 8;
 var TILE_H = 60;
 var EASE = { ms: 200, ease: "spring" };
+// 呼吸按钮的填充：刷新一次 1 秒，用 950ms 线性插值把两次刷新之间接上，肉眼看到的是连续移动。
+var GLIDE = { ms: 950, ease: "linear" };
 var SLIDE_MS = 240;
 var PENDING_MS = 5000;
 var FLASH_MS = 2600;
@@ -100,7 +102,7 @@ function isGroup(device) {
 }
 
 // 桥里「音频呼吸」当前挂在哪个设备上，由 /state 的 audio 字段带过来。
-var AUDIO_STATE = { on: false, did: "" };
+var AUDIO_STATE = { on: false, did: "", level: 0, smooth: 0 };
 
 function audioTargetOf(device) {
     return !!AUDIO_STATE.on && AUDIO_STATE.did === device.did;
@@ -128,7 +130,7 @@ function applyAudioIntent(st, storage, now) {
         delete meta.audio;
         return;
     }
-    st.audio = { on: !!intent.on, did: intent.did || "" };
+    st.audio = { on: !!intent.on, did: intent.did || "", level: src.level, smooth: src.smooth };
 }
 
 // ---------------------------------------------------------------- 乐观值
@@ -483,12 +485,31 @@ function groupCard(device, idx, x, y, w, h, nodes) {
         hit: online ? { action: "lb" + idx } : undefined
     });
 
-    nodes.push({ id: "abr" + idx, rect: [x + 14, y + 41, 74, 17], r: 9,
-        fill: audio ? "$accent" : "$track", animate: EASE,
-        glow: audio ? true : undefined, hover: { lift: 1 },
+    // 「呼吸」按钮：底色当轨道，上面一层（abf）从左往右长，长度就是灯此刻的亮度。
+    // 呼吸开着时按桥的同一套算法（灵敏度、噪声门、最暗）把平滑电平换算成亮度百分比，
+    // 关着时直接用设备亮度；1 秒采一次，中间由 GLIDE 线性插值，看到的是连续移动。
+    var level;
+    if (audio) {
+        var a = AUDIO_STATE;
+        var shape = Math.min(1, clamp(num(a.smooth, 0), 0, 1) * num(a.sens, 2));
+        var gate = Math.max(0, (shape - 0.15) / 0.85);
+        var floorPct = clamp(num(a.min, 5), 0, 100);
+        level = clamp((floorPct + (100 - floorPct) * gate) / 100, 0, 1);
+    } else {
+        level = clamp(pct / 100, 0, 1);
+    }
+    var btnW = 74;
+    var fillW = Math.max(btnW * level, 0.01);
+    nodes.push({ id: "abr" + idx, rect: [x + 14, y + 41, btnW, 17], r: 9,
+        fill: "$track", animate: EASE,
         hit: online ? { action: "au" + idx } : undefined });
-    nodes.push({ text: "呼吸", at: [x + 51, y + 53], size: 9, weight: audio ? 600 : 500,
-        align: "center", color: audio ? "$bg" : "$muted" });
+    nodes.push({ id: "abf" + idx, rect: [x + 14, y + 41, fillW, 17],
+        r: Math.min(9, fillW / 2), fill: "$accent", animate: GLIDE,
+        glow: audio ? true : undefined,
+        hit: online ? { action: "au" + idx } : undefined });
+    nodes.push({ text: "呼吸", at: [x + 14 + btnW / 2, y + 53], size: 9, weight: audio ? 600 : 500,
+        align: "center", color: fillW > 44 ? "$bg" : (audio ? "$text" : "$muted"),
+        animate: GLIDE });
 }
 
 // 台灯：亮度 + 色温两条滑块，右侧标实时值。

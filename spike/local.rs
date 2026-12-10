@@ -699,7 +699,7 @@ impl Manifest {
         if self.owner == "status" && self.has_capability("timer")
             && self.source_kind() == Some(SourceKind::Loopback)
         {
-            5
+            1
         } else {
             default_refresh()
         }
