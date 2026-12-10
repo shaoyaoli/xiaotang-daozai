@@ -364,6 +364,16 @@ impl InteractionState {
         self.calls.contains_key(id)
     }
 
+    /// 还有页面在等插件跑：排期时这些页面优先，别让后台刷新占掉名额。
+    pub(super) fn any_call(&self) -> bool {
+        !self.calls.is_empty()
+    }
+
+    #[cfg(windows)]
+    pub(super) fn push_call(&mut self, id: String, call: Call) {
+        self.calls.entry(id).or_default().push_back(call);
+    }
+
     fn can_queue_status_action(&self, id: &str) -> bool {
         self.calls.get(id).is_none_or(|queue| queue.len() < MAX_QUEUED_STATUS_ACTIONS)
     }
@@ -1006,7 +1016,7 @@ impl LocalPlugins {
             ClickTarget::Button(index) => status.actions.get(*index).and_then(|button| button.interaction.clone()),
             _ => None,
         };
-        let queueable = card.is_none() && matches!(&target, ClickTarget::Button(_) | ClickTarget::Item(_));
+        let queueable = card.is_none() && matches!(&target, ClickTarget::Button(_) | ClickTarget::Item(_) | ClickTarget::Canvas(_));
         let (action, open, copy) = match target {
             ClickTarget::Button(index) => {
                 let Some(button) = status.actions.get(index) else {

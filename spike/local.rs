@@ -1566,6 +1566,58 @@ struct Job {
     worker: std::thread::JoinHandle<()>,
     result: std::sync::mpsc::Receiver<std::result::Result<Rendered, String>>,
 }
+
+/// 一次网络写入。插件的乐观画面先回界面，写请求排进这里按顺序下发。
+#[cfg(windows)]
+struct WriteTask {
+    plugin: String,
+    id: String,
+    ready: bool,
+    record: Record,
+    request: Option<source_write::WriteRequest>,
+    https_post: Option<Value>,
+    done: std::sync::Arc<std::sync::Mutex<Vec<(String, Call)>>>,
+    repaint: Option<eframe::egui::Context>,
+}
+
+#[cfg(windows)]
+fn write_queue() -> &'static std::sync::mpsc::Sender<WriteTask> {
+    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<WriteTask>> = std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<WriteTask>();
+        let _ = std::thread::Builder::new().name("daozai-plugin-write".into()).spawn(move || {
+            while let Ok(task) = rx.recv() {
+                run_write(task);
+            }
+        });
+        tx
+    })
+}
+
+#[cfg(windows)]
+fn run_write(task: WriteTask) {
+    let WriteTask { plugin, id, ready, record, request, https_post, done, repaint } = task;
+    let alive = AtomicBool::new(false);
+    let failed = |err: String| json!({ "error": err });
+    let result = match (record.source_grant(), &request, &https_post) {
+        (Some(SourceGrant::LoopbackActions { url, sources, bearer }), Some(request), None) if ready =>
+            loopback_secret(&plugin, *bearer)
+                .and_then(|token| source_write::execute(&plugin, url, sources, token.as_deref(), request, &alive))
+                .unwrap_or_else(|err| failed(err.to_string())),
+        (Some(grant @ SourceGrant::HttpsPost { .. }), None, Some(body)) =>
+            record.network()
+                .ok_or_else(|| "请先授权网络提交并连接数据源".to_string())
+                .and_then(|network| network.post(&plugin, grant, body, &alive).map_err(|e| e.to_string()))
+                .unwrap_or_else(failed),
+        _ => failed("请先授权网络提交并连接数据源".into()),
+    };
+    if let Ok(mut queue) = done.lock() {
+        queue.push((plugin, Call::WriteResult { id, result }));
+    }
+    if let Some(ctx) = repaint {
+        ctx.request_repaint();
+    }
+}
 #[cfg(windows)]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1594,6 +1646,9 @@ impl MarketBrowsePreferences {
 
 pub struct LocalPlugins {
     jobs: BTreeMap<String, Job>,
+    /// 写请求在后台线程里跑完再回给插件；点击到画面变化不再等网络。
+    #[cfg(windows)]
+    writes: std::sync::Arc<std::sync::Mutex<Vec<(String, Call)>>>,
     devtools: devtools::DevTools,
     pinned: pinned::PinnedState,
     #[cfg(windows)]
@@ -1653,6 +1708,8 @@ impl LocalPlugins {
     pub fn open(dir: PathBuf) -> Self {
         let mut s = Self {
             jobs: BTreeMap::new(),
+            #[cfg(windows)]
+            writes: Default::default(),
             devtools: devtools::DevTools::default(),
             pinned: pinned::PinnedState::open(&dir),
             #[cfg(windows)]
@@ -2429,6 +2486,16 @@ impl LocalPlugins {
                 job.cancelled.store(true, Ordering::Release);
             }
         }
+        // 后台线程写完的请求按顺序回到插件：这时候画面早已经是点下去那一版了。
+        #[cfg(windows)]
+        {
+            let done: Vec<_> = self.writes.lock().map(|mut queue| queue.drain(..).collect()).unwrap_or_default();
+            for (id, call) in done {
+                if self.records.contains_key(&id) {
+                    self.interactions.push_call(id, call);
+                }
+            }
+        }
         let finished: Vec<_> = self
             .jobs
             .iter()
@@ -2620,13 +2687,20 @@ impl LocalPlugins {
                 }
             }
         }
-        if self.jobs.len() >= 2 {
+        // 有等待执行的调用时（刚点的按钮就在里面），先把名额留给它，
+        // 后台刷新这一拍不占坑，点击才不会排在一次刷新后面。
+        let action_waiting = self.interactions.any_call();
+        let limit = if action_waiting { 4 } else { 2 };
+        if self.jobs.len() >= limit {
             return;
         }
         let due: Vec<_> = self
             .records
             .iter()
             .filter(|(id, r)| {
+                if action_waiting && !self.interactions.has_call(id) {
+                    return false;
+                }
                 #[cfg(windows)]
                 let settings_due = self.source_settings_pending.contains(*id);
                 #[cfg(not(windows))]
@@ -2646,7 +2720,7 @@ impl LocalPlugins {
             .map(|(id, _)| id.clone())
             .collect();
         for id in due {
-            if self.jobs.len() >= 2 {
+            if self.jobs.len() >= limit {
                 break;
             }
             #[cfg(windows)]
@@ -2723,6 +2797,10 @@ impl LocalPlugins {
                 .and(self.input_state.as_ref()).cloned();
             let quota_accounts = self.shared_quota(&r);
             let plugin_id = id.clone();
+            #[cfg(windows)]
+            let write_queue_done = std::sync::Arc::clone(&self.writes);
+            #[cfg(windows)]
+            let write_repaint = self.interactions.action_repaint.clone();
             let run = move || {
                 let source = match (cached_source, r.source_grant()) {
                     (Some(source), _) => source,
@@ -2811,24 +2889,24 @@ impl LocalPlugins {
                 }
                 let (output, _) = output.map_err(|error| error.to_string())?;
                 #[cfg(windows)]
-                let output = if output.request.is_some() || output.https_post.is_some() {
-                    let id = write_action_id.ok_or("网络提交需要用户点击")?;
-                    let response = match (r.source_grant(), &output.request, &output.https_post) {
-                        (Some(SourceGrant::LoopbackActions { url, sources, bearer }), Some(request), None) if source.ready() =>
-                            loopback_secret(&plugin_id, *bearer).and_then(|token|
-                                source_write::execute(&plugin_id, url, sources, token.as_deref(), request, &worker_cancelled)),
-                        (Some(grant @ SourceGrant::HttpsPost { .. }), None, Some(body)) =>
-                            r.network().unwrap().post(&plugin_id, grant, body, &worker_cancelled),
-                        _ => return Err("请先授权网络提交并连接数据源".into()),
-                    };
-                    let call = Call::WriteResult { id, result: response.unwrap_or_else(|err| json!({"error":err.to_string()})) };
-                    let result = package.render_input_with_context(
-                        &r.values, &output.storage, &today, source, call, None, codex_input.as_ref(),
-                        worker_entry.as_ref(), input_state.as_ref(), quota_accounts, Some(&r.launch_apps), &mut logs,
-                    ).map(|(output, _)| output).map_err(|e| e.to_string());
-                    if !r.from_market { script_logs.append(&plugin_id, logs); }
-                    result?
-                } else { output };
+                let mut output = output;
+                #[cfg(windows)]
+                if output.request.is_some() || output.https_post.is_some() {
+                    let write_id = write_action_id.ok_or("网络提交需要用户点击")?;
+                    // 写请求交给后台写入队列：插件算好的乐观画面马上送回界面，画面变化不再等网络。
+                    // 写完之后再以 WriteResult 回到插件，由插件自己清 pending、改文案。
+                    // 单个写入线程按点击顺序串行下发，连点两次也不会把开关顺序写反。
+                    let _ = write_queue().send(WriteTask {
+                        plugin: plugin_id.clone(),
+                        id: write_id,
+                        ready: source.ready(),
+                        record: r.clone(),
+                        request: output.request.take(),
+                        https_post: output.https_post.take(),
+                        done: std::sync::Arc::clone(&write_queue_done),
+                        repaint: write_repaint.clone(),
+                    });
+                }
                 #[cfg(windows)]
                 if status_offline {
                     return Ok(Rendered::StatusOffline);
