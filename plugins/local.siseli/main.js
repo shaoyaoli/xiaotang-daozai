@@ -81,6 +81,14 @@ function hm(ts) {
     return (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm;
 }
 
+// 当天零点起的秒数 → HH:MM（探针用）
+function hmOf(sec) {
+    var s = Math.max(0, n(sec, 0));
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
+}
+
 function clockOf(iso) {
     var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(iso || "");
     if (!m) return "";
@@ -186,7 +194,7 @@ function sparkPts(ts, series, rect, maxAbs) {
 }
 
 // ---------------------------------------------------------------- 画布
-function buildCanvas(st, sel) {
+function buildCanvas(st, sel, probe) {
     var nodes = [];
     if (!st) {
         card(nodes, 0, 0, W, 96, C_PV, 14);
@@ -321,38 +329,52 @@ function buildCanvas(st, sel) {
     // ---- 详情：左右两栏，分隔线不另画，直接借用曲线左边界那根 00 时刻竖线
     var by = BODY_Y;
     var color = pick.key === "all" ? C_PV : pick.color;
-    nodes.push({ circle: [2, by + 15, 2.4], fill: color });
-    nodes.push({ text: pick.name + "功率", at: [9, by + 18], size: 10, fill: MUTED });
     nodes.push({
         text: (clock ? clock + " · " : "") + "今日 24 小时", at: [W - 2, by + 18],
         size: 8.5, align: "right", fill: stale ? HOT : FAINT
     });
 
-    // 左列：环形占比放到最上面，下面是大读数与明细
-    var badge = pick.key === "pv" ? (pvKw > 0.01 ? "发电中" : "夜间")
-        : pick.key === "batt" ? (Math.abs(battKw) < 0.05 ? "待机" : (battKw > 0 ? "放电中" : "充电中"))
-            : pick.key === "grid" ? (gridKw < -0.005 ? "取电中" : (gridKw > 0.005 ? "送电中" : "不取不送"))
-                : "带载";
+    // 探针：拖曲线底部那个滑块能定到任意一个 5 分钟点位，左栏跟着换成那一点的读数
+    var probeRatio = (typeof probe === "number" && isFinite(probe) && probe >= 0) ? clamp(probe, 0, 1) : -1;
+    var pIdx = (probeRatio >= 0 && ts.length) ? clamp(Math.round(probeRatio * (ts.length - 1)), 0, ts.length - 1) : -1;
+    var at = function (key, i) {
+        var arr = S[key] || [];
+        return n(arr[i], 0);
+    };
+    var badgeFor = function (key, v) {
+        return key === "pv" ? (v > 0.01 ? "发电中" : "夜间")
+            : key === "batt" ? (Math.abs(v) < 0.05 ? "待机" : (v > 0 ? "放电中" : "充电中"))
+                : key === "grid" ? (v < -0.005 ? "取电中" : (v > 0.005 ? "送电中" : "不取不送"))
+                    : "带载";
+    };
+
+    // 左列：环形占比在最上，下面是大读数与明细
     if (pick.key === "all") {
         var legend = [
-            ["发电", C_PV, fmtKw(pvKw)],
-            ["电池", C_BATT, signed(battKw)],
-            ["市电", C_GRID, signed(gridKw)],
-            ["负载", C_LOAD, fmtKw(loadKw)]
+            ["发电", C_PV, pIdx >= 0 ? fmtKw(at("pv", pIdx)) : fmtKw(pvKw)],
+            ["电池", C_BATT, pIdx >= 0 ? signed(at("batt", pIdx)) : signed(battKw)],
+            ["市电", C_GRID, pIdx >= 0 ? signed(at("grid", pIdx)) : signed(gridKw)],
+            ["负载", C_LOAD, pIdx >= 0 ? fmtKw(at("load", pIdx)) : fmtKw(loadKw)]
         ];
         for (var g = 0; g < legend.length; g++) {
-            var ry = by + 54 + g * 44;
+            var ry = by + 40 + g * 44;
             nodes.push({ circle: [8, ry - 4, 2.6], fill: legend[g][1] });
             nodes.push({ text: legend[g][0], at: [15, ry], size: 9, fill: MUTED });
             nodes.push({ text: legend[g][2], at: [96, ry], size: 10, weight: 700, align: "right", fill: INK });
         }
-        nodes.push({ text: "四条曲线同轴", at: [2, by + 268], size: 8, fill: FAINT });
+        nodes.push({
+            text: pIdx >= 0 ? hmOf(ts[pIdx]) + " 点位" : "四条曲线同轴",
+            at: [2, by + 268], size: 8, fill: pIdx >= 0 ? MUTED : FAINT
+        });
     } else {
         var cx = 52;
-        var cy = by + 62;
+        var cy = by + 50;
         var rad = 39;
+        var showVal = pIdx >= 0 ? at(pick.key, pIdx) : pick.cur;
+        var pv01 = clamp(pick.key === "batt"
+            ? (pIdx >= 0 ? at("soc", pIdx) / 100 : soc / 100)
+            : Math.abs(showVal) / RATED, 0, 1);
         nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: 360 }, stroke: a(color, 0.12), width: 7 });
-        var pv01 = clamp(Math.abs(pick.pct), 0, 1);
         if (pv01 > 0.01) {
             var sweepDeg = 360 * pv01;
             nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: color, width: 7, cap: "round" });
@@ -361,16 +383,27 @@ function buildCanvas(st, sel) {
         nodes.push({ text: Math.round(pv01 * 100) + "%", at: [cx, cy + 5], size: 15, weight: 700, align: "center", fill: INK });
         nodes.push({ text: pick.key === "batt" ? "SOC" : "占额定", at: [cx, cy + rad + 15], size: 7.5, align: "center", fill: FAINT });
 
-        nodes.push({ text: "当前", at: [2, by + 130], size: 8, fill: FAINT });
-        var heroText = pick.big;
-        nodes.push({ text: heroText, at: [2, by + 154], size: 19, weight: 700, fill: INK });
+        nodes.push({ text: pIdx >= 0 ? hmOf(ts[pIdx]) : "当前", at: [2, by + 118], size: 8, fill: pIdx >= 0 ? MUTED : FAINT });
+        var heroText = (pick.key === "batt" || pick.key === "grid")
+            ? (Math.abs(showVal) < 0.005 ? "0.00" : signed(showVal))
+            : fmtKw(showVal);
+        nodes.push({ text: heroText, at: [2, by + 142], size: 19, weight: 700, fill: INK });
         var heroW = estimate(heroText, 19, 700);
-        if (pick.unit) nodes.push({ text: pick.unit, at: [2 + heroW + 3, by + 154], size: 9, fill: MUTED });
-        nodes.push({ text: badge, at: [2, by + 169], size: 8, fill: pick.key === "batt" && low ? HOT : MUTED });
-        for (var r = 0; r < pick.rows.length; r++) {
-            var rowY = by + 198 + r * 26;
-            nodes.push({ text: pick.rows[r][0], at: [2, rowY], size: 8.5, fill: MUTED });
-            nodes.push({ text: pick.rows[r][1], at: [96, rowY], size: 9.5, weight: 700, align: "right", fill: INK });
+        if (pick.unit) nodes.push({ text: pick.unit, at: [2 + heroW + 3, by + 142], size: 9, fill: MUTED });
+        var badge = badgeFor(pick.key, showVal);
+        nodes.push({ text: badge, at: [2, by + 157], size: 8, fill: pick.key === "batt" && low && pIdx < 0 ? HOT : MUTED });
+
+        var rows = pIdx >= 0 ? [
+            ["发电", fmtKw(at("pv", pIdx)) + " kW"],
+            ["电池", signed(at("batt", pIdx)) + " kW"],
+            ["市电", signed(at("grid", pIdx)) + " kW"],
+            ["负载", fmtKw(at("load", pIdx)) + " kW"]
+        ] : pick.rows;
+        var rowGap = pIdx >= 0 ? 22 : 26;
+        for (var r = 0; r < rows.length; r++) {
+            var rowY = by + 184 + r * rowGap;
+            nodes.push({ text: rows[r][0], at: [2, rowY], size: 8.5, fill: MUTED });
+            nodes.push({ text: rows[r][1], at: [96, rowY], size: 9.5, weight: 700, align: "right", fill: INK });
         }
     }
 
@@ -408,6 +441,31 @@ function buildCanvas(st, sel) {
         if (end && s === seriesList.length - 1) lastDot = [end, sc];
     }
     if (lastDot) nodes.push({ circle: [lastDot[0][0], lastDot[0][1], 2.2], fill: lastDot[1] });
+
+    // 探针竖线与亮点
+    if (pIdx >= 0) {
+        var mx = r1(plot[0] + plot[2] * (ts[pIdx] / 86400));
+        nodes.push({ line: [mx, plot[1], mx, plot[1] + plot[3]], stroke: a(color, 0.45), width: 1 });
+        if (pick.key !== "all") {
+            var pf = clamp(at(pick.key, pIdx) / maxAbs, -1, 1);
+            var pbase = pick.symmetric ? mid : plot[1] + plot[3];
+            var phalf = pick.symmetric ? plot[3] / 2 - 2 : plot[3] - 2;
+            var my = r1(pbase - phalf * pf);
+            nodes.push({ circle: [mx, my, 4.4], fill: a(color, 0.22) });
+            nodes.push({ circle: [mx, my, 2.8], fill: INK });
+            nodes.push({ circle: [mx, my, 1.5], fill: color });
+        }
+    }
+
+    // 曲线底部的时间滑块：按住横向拖动，按指针位置定位到当天的某个 5 分钟点位
+    nodes.push({
+        id: "scrub",
+        rect: [r1(plot[0]), r1(plot[1] + plot[3] - 10), r1(plot[2]), 20],
+        fill: "#FFFFFF06",
+        slide: true,
+        value: probeRatio >= 0 ? Math.round(probeRatio * 1000) / 1000 : 1,
+        hit: { action: "probe" }
+    });
 
     nodes.push({ text: (pick.symmetric ? "±" : "") + maxAbs.toFixed(1) + " kW", at: [px, by + 24], size: 8, fill: FAINT });
 
@@ -487,10 +545,11 @@ function refresh(input) {
     var st = parseState(input.source);
     if (st) LAST_STATE = st;
     var sel = (input.storage && input.storage.sel) || "pv";
+    var probe = (input.storage && typeof input.storage.probe === "number") ? input.storage.probe : -1;
     return {
         status: summaryText(st || LAST_STATE),
-        canvas: buildCanvas(st || LAST_STATE, sel),
-        storage: { sel: sel }
+        canvas: buildCanvas(st || LAST_STATE, sel, probe),
+        storage: { sel: sel, probe: probe }
     };
 }
 
@@ -498,7 +557,12 @@ function action(input) {
     var st = parseState(input.source) || LAST_STATE || null;
     if (st) LAST_STATE = st;
     var sel = (input.storage && input.storage.sel) || "pv";
-    var id = input.action && input.action.id;
-    if (id && id.indexOf("sel-") === 0) sel = id.slice(4);
-    return { status: summaryText(st), canvas: buildCanvas(st, sel), storage: { sel: sel } };
+    var probe = (input.storage && typeof input.storage.probe === "number") ? input.storage.probe : -1;
+    var id = (input.action && input.action.id) || "";
+    if (id.indexOf("sel-") === 0) sel = id.slice(4);
+    else if (id.indexOf("probe@") === 0) {
+        var v = parseFloat(id.slice(6));
+        if (isFinite(v)) probe = clamp(v, 0, 1);
+    }
+    return { status: summaryText(st), canvas: buildCanvas(st, sel, probe), storage: { sel: sel, probe: probe } };
 }
