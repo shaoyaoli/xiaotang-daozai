@@ -218,6 +218,9 @@ struct Manifest {
     settings_info: Option<Vec<settings_info::Section>>,
     #[serde(default = "default_refresh")]
     refresh_seconds: u32,
+    /// 毫秒级刷新，只对本机回环来源的状态页开放；填了它就不再按 refreshSeconds 走。
+    #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    refresh_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     material: Option<Material>,
     #[serde(
@@ -388,6 +391,9 @@ impl Record {
 
     fn refresh_interval(&self) -> Duration {
         let seconds = self.package.as_ref().unwrap().manifest.refresh_seconds;
+        if let Some(ms) = self.package.as_ref().unwrap().manifest.refresh_ms {
+            return Duration::from_millis(u64::from(ms));
+        }
         #[cfg(windows)]
         let seconds = self.network().map_or(seconds, |network| {
             network.refresh_seconds(seconds, self.source_refresh_seconds)
@@ -725,6 +731,17 @@ impl Manifest {
         let min_refresh = m.min_refresh_seconds();
         if !(min_refresh..=86400).contains(&m.refresh_seconds) {
             return Err(fail(&format!("refreshSeconds 须为 {min_refresh}～86400 秒")));
+        }
+        if let Some(ms) = m.refresh_ms {
+            let allowed = (100..=1000).contains(&ms)
+                && m.owner == "status"
+                && m.has_capability("timer")
+                && m.source_kind() == Some(SourceKind::Loopback);
+            if !allowed {
+                return Err(fail(
+                    "refreshMs 只适用于声明了 timer 的本机回环状态页插件，取值 100～1000 毫秒",
+                ));
+            }
         }
         capabilities::check(&m.runtime, &m.owner, &m.capabilities).map_err(|e| fail(&e))?;
         if m.navigation_icon.is_some() && (m.owner != "status" || !m.has_capability("status.page")) {

@@ -9,8 +9,8 @@ var CELL = 117;
 var GAP = 8;
 var TILE_H = 60;
 var EASE = { ms: 200, ease: "spring" };
-// 呼吸按钮的填充：刷新一次 1 秒，用 950ms 线性插值把两次刷新之间接上，肉眼看到的是连续移动。
-var GLIDE = { ms: 950, ease: "linear" };
+// 呼吸按钮的填充：250ms 刷新一次，用 240ms 线性插值把两次刷新之间接上，肉眼看到的是连续移动。
+var GLIDE = { ms: 240, ease: "linear" };
 var SLIDE_MS = 240;
 var PENDING_MS = 5000;
 var FLASH_MS = 2600;

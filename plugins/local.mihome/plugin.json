@@ -15,6 +15,7 @@
   "owner": "status",
   "capabilities": ["status.page", "status.canvas", "action", "timer", "storage", "settings"],
   "refreshSeconds": 1,
+  "refreshMs": 250,
   "dataVersion": 1,
   "permissions": {
     "source.read": "loopback",
