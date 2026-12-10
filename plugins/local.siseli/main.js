@@ -6,11 +6,11 @@
 // 点哪张下面详情就换成哪条曲线。配色、字级、玻璃卡的质感都照 performance_ui.rs 抄。
 
 var W = 387;
-var TAB_H = 58;
+var TAB_H = 50;
 var TAB_GAP = 5;
 var BODY_Y = TAB_H + 7;
 var BODY_H = 291;
-var VIEW = 356;
+var VIEW = 350;
 
 // 系统性能页的取色（src/performance_ui.rs 的常量，原样搬过来）
 var SURFACE = "#181A1E";
@@ -18,6 +18,7 @@ var RAISED = "#24272D";
 var INK = "#ECF0F4";
 var MUTED = "#969EA8";
 var FAINT = "#626872";
+var GRID = "#2C3037";   // 系统性能里所有分隔线都用它，比白线淡得多
 var HOT = "#FF8066";
 var C_PV = "#63DACF";   // 处理器那支青
 var C_BATT = "#E9BD75"; // 内存那支琥珀
@@ -117,13 +118,15 @@ function card(nodes, x, y, w, h, color, r, stroke) {
     nodes.push({ rect: [x + 0.5, y + 0.5, w - 1, h - 1], r: rad - 0.5, stroke: a(color, stroke === undefined ? 0.16 : stroke), width: 1 });
 }
 
-// 一条曲线：向基线渐隐的面积 + 三层霓虹（宽光 6% / 中光 16% / 亮芯），线细一点更精致
-function line(nodes, pts, base, color, width, fillAlpha) {
+// 一条曲线：向基线渐隐的面积（顶部带色、到基线全透明）+ 三层霓虹，线芯按系统性能再加一点白
+function line(nodes, pts, areaBase, color, width, grad) {
     if (!pts || pts.length < 2) return null;
-    if (fillAlpha > 0) nodes.push({ points: pts, area: base, fill: a(color, fillAlpha) });
-    nodes.push({ points: pts, stroke: a(color, 0.055), width: width * 4 });
-    nodes.push({ points: pts, stroke: a(color, 0.15), width: width * 2 });
-    nodes.push({ points: pts, stroke: color, width: width, cap: "round" });
+    if (areaBase !== null && areaBase !== undefined && grad) {
+        nodes.push({ points: pts, area: areaBase, fill: grad });
+    }
+    nodes.push({ points: pts, stroke: a(color, 0.06), width: width * 4.5 });
+    nodes.push({ points: pts, stroke: a(color, 0.16), width: width * 2.2 });
+    nodes.push({ points: pts, stroke: mix(color, "#FFFFFF", 0.18), width: width, cap: "round" });
     return pts[pts.length - 1];
 }
 
@@ -265,41 +268,39 @@ function buildCanvas(st, sel) {
     for (var m = 0; m < metrics.length; m++) if (metrics[m].key === sel) index = m;
     var pick = metrics[index];
 
-    // ---- 页签条
+    // ---- 页签条：选中那块是 RAISED 实底 + 主色细边，没选中的完全透明（照系统性能）
     var tabW = (W - TAB_GAP * 4) / 5;
-    var tabMax = 0.8;
-    for (var t = 0; t < 5; t++) if (metrics[t].series) tabMax = Math.max(tabMax, peakOf(metrics[t].series));
     for (var k = 0; k < metrics.length; k++) {
         var mt = metrics[k];
         var tx = k * (tabW + TAB_GAP);
         var on = k === index;
         var tabColor = mt.key === "all" ? C_PV : mt.color;
-        // 整张页签可点：底板那块 rect 直接带 hit，点了就换详情
+        if (on) {
+            nodes.push({ rect: [tx, 0, tabW, TAB_H], r: 9, fill: RAISED, stroke: a(tabColor, 0.5), width: 1 });
+            nodes.push({ line: [tx + 12, TAB_H - 1, tx + tabW - 12, TAB_H - 1], stroke: a(tabColor, 0.7), width: 1.2 });
+        }
+        nodes.push({ circle: [tx + 9, 12, 2.2], fill: tabColor });
+        nodes.push({ text: mt.name, at: [tx + 15, 15], size: 9, fill: mix(MUTED, INK, on) });
         nodes.push({
-            rect: [tx, 0, tabW, TAB_H], r: 11,
-            fill: on ? mix(SURFACE, RAISED, 0.85) : SURFACE,
-            stroke: a(tabColor, on ? 0.5 : 0.1), width: 1,
-            hit: { action: "sel-" + mt.key }
+            text: mt.key === "all" ? "四条曲线" : mt.text,
+            at: [tx + 8, 33], size: mt.key === "all" ? 9.5 : 12.5, weight: 700, fill: INK, max_width: tabW - 12
         });
-        nodes.push({
-            rect: [tx, 0, tabW, TAB_H], r: 11,
-            fill: { linear: [[tx, 0], [tx, TAB_H]], stops: [[0, a(tabColor, 0)], [1, a(tabColor, on ? 0.09 : 0.03)]] }
-        });
-        if (on) nodes.push({ line: [tx + 12, TAB_H - 0.8, tx + tabW - 12, TAB_H - 0.8], stroke: a(tabColor, 0.75), width: 1.4 });
-        nodes.push({ circle: [tx + 11, 15, 2.2], fill: tabColor });
-        nodes.push({ text: mt.name, at: [tx + 17, 18], size: 9.5, weight: on ? 600 : 400, fill: on ? INK : MUTED });
-        nodes.push({ text: mt.key === "all" ? "四条曲线" : mt.text, at: [tx + 11, 35], size: mt.key === "all" ? 9 : 13.5, weight: 700, fill: on ? INK : mix(MUTED, INK, 0.35) });
         if (mt.series && ts.length > 2) {
             var selfMax = Math.max(0.3, peakOf(mt.series));
-            var sp = sparkPts(ts, mt.series, [tx + 8, 40, tabW - 16, 13], selfMax);
-            nodes.push({ points: sp, stroke: a(tabColor, on ? 0.8 : 0.35), width: 1, cap: "round" });
+            var sp = sparkPts(ts, mt.series, [tx + 7, 37, tabW - 14, 7], selfMax);
+            nodes.push({
+                points: sp, area: 44,
+                fill: { linear: [[0, 37], [0, 44]], stops: [[0, a(tabColor, 0.3 * (on ? 1 : 0))], [1, a(tabColor, 0)]] }
+            });
+            nodes.push({ points: sp, stroke: a(tabColor, 0.5 + 0.5 * (on ? 1 : 0)), width: 1, cap: "round" });
         }
+        nodes.push({ rect: [tx, 0, tabW, TAB_H], r: 9, fill: "#00000000", hit: { action: "sel-" + mt.key } });
     }
 
-    // ---- 详情
+    // ---- 详情：不套卡片，直接落在页面底色上，只用一条 GRID 竖线分左右（照系统性能）
     var by = BODY_Y;
     var color = pick.key === "all" ? C_PV : pick.color;
-    card(nodes, 0, by, W, BODY_H, color);
+    nodes.push({ line: [151, by + 30, 151, by + 212], stroke: GRID, width: 0.8 });
     nodes.push({ circle: [12, by + 15, 2.4], fill: color });
     nodes.push({ text: pick.name + "功率", at: [19, by + 18], size: 10, fill: MUTED });
     nodes.push({
@@ -324,28 +325,28 @@ function buildCanvas(st, sel) {
         }
     } else {
         nodes.push({ text: "当前", at: [11, by + 44], size: 8.5, fill: FAINT });
-        var heroW = estimate(heroText, 27, 700);
-        nodes.push({ text: heroText, at: [11, by + 74], size: 27, weight: 700, fill: INK });
-        if (pick.unit) nodes.push({ text: pick.unit, at: [11 + heroW + 5, by + 74], size: 10.5, weight: 600, fill: MUTED });
+        var heroW = estimate(heroText, 26, 700);
+        nodes.push({ text: heroText, at: [11, by + 74], size: 26, weight: 700, fill: INK });
+        if (pick.unit) nodes.push({ text: pick.unit, at: [11 + heroW + 5, by + 74], size: 9.5, fill: MUTED });
         nodes.push({ text: pick.sub, at: [11, by + 92], size: 9.5, fill: pick.key === "batt" && low ? HOT : MUTED, max_width: 128 });
         for (var r = 0; r < pick.rows.length; r++) {
             var rowY = by + 118 + r * 18;
-            nodes.push({ text: pick.rows[r][0], at: [11, rowY], size: 8.5, fill: MUTED });
-            nodes.push({ text: pick.rows[r][1], at: [140, rowY], size: 8.5, weight: 700, align: "right", fill: INK });
+            nodes.push({ text: pick.rows[r][0], at: [11, rowY], size: 9, fill: MUTED });
+            nodes.push({ text: pick.rows[r][1], at: [140, rowY], size: 9, weight: 700, align: "right", fill: INK });
         }
         // 环形占比：从正上方顺时针，两端圆头
         var cx = 70;
         var cy = by + 178;
-        var rad = 30;
+        var rad = 31;
         nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: 360 }, stroke: a(color, 0.12), width: 5 });
         var pv01 = clamp(Math.abs(pick.pct), 0, 1);
         if (pv01 > 0.01) {
             var sweepDeg = 360 * pv01;
             nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: color, width: 5, cap: "round" });
-            nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: a("#FFFFFF", 0.35), width: 1.5, cap: "round" });
+            nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: a(mix(color, "#FFFFFF", 0.45), 0.55), width: 1.5, cap: "round" });
         }
-        nodes.push({ text: Math.round(pv01 * 100) + "%", at: [cx, cy + 6], size: 15, weight: 700, align: "center", fill: INK });
-        nodes.push({ text: pick.key === "batt" ? "SOC" : "占额定", at: [cx, cy + 20], size: 8, align: "center", fill: FAINT });
+        nodes.push({ text: Math.round(pv01 * 100) + "%", at: [cx, cy + 6], size: 17, weight: 700, align: "center", fill: INK });
+        nodes.push({ text: pick.key === "batt" ? "SOC" : "占额定", at: [cx, cy + 19], size: 8.5, align: "center", fill: FAINT });
     }
 
     // 右列：当天 24 小时主曲线
@@ -354,10 +355,10 @@ function buildCanvas(st, sel) {
     var plot = [px, by + 40, plotW, 150];
     var mid = plot[1] + plot[3] / 2;
 
-    // 竖向时刻线 0/6/12/18/24
+    // 竖向时刻线 0/6/12/18/24：用系统性能的分隔色，不用白线
     for (var h = 0; h <= 24; h += 6) {
         var gx = plot[0] + plot[2] * (h / 24);
-        nodes.push({ line: [gx, plot[1], gx, plot[1] + plot[3]], stroke: a(INK, h === 0 || h === 24 ? 0.1 : 0.055), width: 0.8 });
+        nodes.push({ line: [gx, plot[1], gx, plot[1] + plot[3]], stroke: GRID, width: 0.8 });
         nodes.push({ text: (h < 10 ? "0" : "") + h, at: [gx, plot[1] + plot[3] + 12], size: 8, align: h === 0 ? "left" : (h === 24 ? "right" : "center"), fill: FAINT });
     }
 
@@ -369,20 +370,24 @@ function buildCanvas(st, sel) {
     maxAbs = Math.ceil(maxAbs * 1.1 * 10) / 10;
 
     if (pick.symmetric) {
-        nodes.push({ line: [plot[0], mid, plot[0] + plot[2], mid], stroke: a(INK, 0.12), width: 0.8, dash: [3, 4] });
+        nodes.push({ line: [plot[0], mid, plot[0] + plot[2], mid], stroke: GRID, width: 0.8, dash: [3, 4] });
     }
     var lastDot = null;
     for (var s = 0; s < seriesList.length; s++) {
+        var sc = seriesList[s][1];
         var pr = project(seriesList[s][0], ts, plot, maxAbs, pick.symmetric);
-        var end = line(nodes, pr.pts, pr.base, seriesList[s][1], pick.key === "all" ? 1.4 : 1.2, pick.key === "all" ? 0 : 0.16);
-        if (end && s === seriesList.length - 1) lastDot = [end, seriesList[s][1]];
+        var grad = pick.symmetric
+            ? { linear: [[0, plot[1]], [0, plot[1] + plot[3]]], stops: [[0, a(sc, 0.20)], [0.5, a(sc, 0.015)], [1, a(sc, 0.20)]] }
+            : { linear: [[0, plot[1]], [0, plot[1] + plot[3]]], stops: [[0, a(sc, 0.30)], [0.55, a(sc, 0.10)], [1, a(sc, 0)]] };
+        var end = line(nodes, pr.pts, pr.base, sc, pick.key === "all" ? 0.9 : 0.8, grad);
+        if (end && s === seriesList.length - 1) lastDot = [end, sc];
     }
-    if (lastDot) nodes.push({ circle: [lastDot[0][0], lastDot[0][1], 2.6], fill: lastDot[1] });
+    if (lastDot) nodes.push({ circle: [lastDot[0][0], lastDot[0][1], 2.2], fill: lastDot[1] });
 
     nodes.push({ text: (pick.symmetric ? "±" : "") + maxAbs.toFixed(1) + " kW", at: [px, by + 34], size: 8, fill: FAINT });
 
     // ---- 底部一行：峰值 / 均值 / 当前 / 时刻
-    nodes.push({ line: [11, by + 214, W - 11, by + 214], stroke: a(INK, 0.06), width: 0.8 });
+    nodes.push({ line: [11, by + 214, W - 11, by + 214], stroke: GRID, width: 0.8 });
     var stats = pick.key === "all"
         ? [["负载峰值", fmtKw(peakOf(S.load)) + " kW"], ["发电峰值", fmtKw(peakOf(S.pv)) + " kW"], ["取电峰值", fmtKw(peakOf(S.grid)) + " kW"], ["数据点", ts.length + " 个"]]
         : [
@@ -394,7 +399,7 @@ function buildCanvas(st, sel) {
     var cellW = (W - 22) / 4;
     for (var c = 0; c < stats.length; c++) {
         var sx = 11 + cellW * c;
-        nodes.push({ text: stats[c][0], at: [sx, by + 236], size: 8, fill: MUTED });
+        nodes.push({ text: stats[c][0], at: [sx, by + 236], size: 8.5, fill: MUTED });
         nodes.push({ text: stats[c][1], at: [sx, by + 256], size: 12, weight: 700, fill: INK, max_width: cellW - 6 });
     }
     nodes.push({
