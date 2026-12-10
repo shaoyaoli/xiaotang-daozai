@@ -12,6 +12,8 @@ use serde_json::Value;
 pub struct Snapshot {
     /// Clash Verge 的控制管道是否可用。
     pub running: bool,
+    /// Clash Verge 主程序（clash-verge.exe）是否在运行。
+    pub app_running: bool,
     pub version: String,
     /// 系统代理当前是否打开（注册表 ProxyEnable）。
     pub sysproxy: bool,
@@ -24,6 +26,8 @@ pub struct Snapshot {
 pub enum Action {
     /// 打开或关闭 Windows 系统代理。
     SetSysProxy(bool),
+    /// 启动或关闭 Clash Verge 本体。
+    SetApp(bool),
     Refresh,
 }
 
@@ -71,6 +75,10 @@ impl Proxy {
     }
 
     pub fn act(&self, action: Action) -> Result<(), String> {
+        self.act_within(action, Duration::from_secs(3))
+    }
+
+    fn act_within(&self, action: Action, timeout: Duration) -> Result<(), String> {
         let tx = {
             let guard = self.inner.actions.lock().unwrap_or_else(|e| e.into_inner());
             guard.as_ref().cloned()
@@ -88,6 +96,11 @@ impl Proxy {
     pub fn set_sysproxy(&self, enable: bool) -> Result<(), String> {
         self.act(Action::SetSysProxy(enable))
     }
+
+    /// 只有用户点了开关才调用：启动或关闭 Clash Verge 本体。
+    pub fn set_app_running(&self, run: bool) -> Result<(), String> {
+        self.act_within(Action::SetApp(run), Duration::from_secs(8))
+    }
 }
 
 fn worker_loop(inner: Arc<Inner>, rx: mpsc::Receiver<(Action, mpsc::Sender<Reply>)>) {
@@ -101,6 +114,10 @@ fn worker_loop(inner: Arc<Inner>, rx: mpsc::Receiver<(Action, mpsc::Sender<Reply
                 let result = match action {
                     Action::Refresh => Ok(()),
                     Action::SetSysProxy(enable) => client.set_sysproxy(enable),
+                    Action::SetApp(run) => {
+                        // 拉起和结束都很快，进程状态交给这一轮的回读。
+                        if run { start_verge() } else { stop_verge() }
+                    }
                 };
                 client.refresh(&inner);
                 let _ = reply.send(Reply::Done(result));
@@ -159,7 +176,12 @@ impl Client {
     }
 
     fn refresh(&self, inner: &Arc<Inner>) {
-        let mut snapshot = Snapshot { sysproxy: read_sysproxy(), address: proxy_address(), ..Default::default() };
+        let mut snapshot = Snapshot {
+            sysproxy: read_sysproxy(),
+            address: proxy_address(),
+            app_running: verge_app_running(),
+            ..Default::default()
+        };
         match self.request("GET", "/version", None) {
             Ok(value) => {
                 snapshot.running = true;
@@ -446,3 +468,201 @@ fn notify_proxy_changed() {
     }
 }
 
+// ————————————————— Clash Verge 本体 —————————————————
+
+const VERGE_EXE: &str = "clash-verge.exe";
+const VERGE_EXE_PRETTY: &str = "Clash Verge.exe";
+
+/// 列出所有 clash-verge.exe 进程，顺带带上可读出来的可执行路径。
+fn verge_procs() -> Vec<(u32, Option<PathBuf>)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    let mut found = Vec::new();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return found };
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let name = String::from_utf16_lossy(&entry.szExeFile);
+                if name.trim_end_matches('\0').eq_ignore_ascii_case(VERGE_EXE) {
+                    let pid = entry.th32ProcessID;
+                    let mut path = None;
+                    if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                        path = process_path(handle);
+                        let _ = CloseHandle(handle);
+                    }
+                    found.push((pid, path));
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    found
+}
+
+fn process_path(handle: windows::Win32::Foundation::HANDLE) -> Option<PathBuf> {
+    use windows::core::PWSTR;
+    use windows::Win32::System::Threading::QueryFullProcessImageNameW;
+
+    let mut buffer = [0u16; 1024];
+    let mut len = buffer.len() as u32;
+    unsafe {
+        QueryFullProcessImageNameW(handle, windows::Win32::System::Threading::PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut len).ok()?;
+    }
+    Some(PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize])))
+}
+
+fn verge_app_running() -> bool {
+    !verge_procs().is_empty()
+}
+
+/// 找 Clash Verge 主程序：先问正在跑的进程，再看常见安装位，最后扫各固定盘的一到两层目录。
+fn verge_exe_path() -> Option<PathBuf> {
+    if let Some(path) = verge_procs().into_iter().find_map(|(_, path)| path) {
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let base = PathBuf::from(local).join("Programs");
+        for dir in ["clash-verge", "Clash Verge", "clash-verge-rev", "Clash Verge Rev"] {
+            candidates.push(base.join(dir).join(VERGE_EXE_PRETTY));
+            candidates.push(base.join(dir).join(VERGE_EXE));
+        }
+    }
+    for root in [r"C:\Program Files", r"C:\Program Files (x86)"] {
+        for dir in ["Clash Verge", "Clash Verge Rev", "clash-verge"] {
+            candidates.push(PathBuf::from(root).join(dir).join(VERGE_EXE_PRETTY));
+            candidates.push(PathBuf::from(root).join(dir).join(VERGE_EXE));
+        }
+    }
+    if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
+        return Some(found);
+    }
+    scan_drives_for_verge()
+}
+
+fn scan_drives_for_verge() -> Option<PathBuf> {
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows::core::HSTRING;
+
+    const DRIVE_FIXED: u32 = 3;
+    for letter in b'C'..=b'Z' {
+        let root = format!("{}:\\", letter as char);
+        unsafe {
+            if GetDriveTypeW(&HSTRING::from(root.as_str())) != DRIVE_FIXED {
+                continue;
+            }
+        }
+        let Ok(entries) = fs::read_dir(&root) else { continue };
+        // 只看名字里带 clash / verge 的目录，别把整盘都翻一遍。
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let name = dir.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+            let relevant = name.contains("clash") || name.contains("verge");
+            let here = find_exe_in(&dir);
+            if relevant && here.is_some() {
+                return here;
+            }
+            if !relevant {
+                continue;
+            }
+            let Ok(inner) = fs::read_dir(&dir) else { continue };
+            for sub in inner.flatten() {
+                let sub = sub.path();
+                if !sub.is_dir() {
+                    continue;
+                }
+                for name in [VERGE_EXE_PRETTY, VERGE_EXE] {
+                    let path = sub.join(name);
+                    if path.is_file() {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_exe_in(dir: &std::path::Path) -> Option<PathBuf> {
+    for name in [VERGE_EXE_PRETTY, VERGE_EXE] {
+        let path = dir.join(name);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// 拉起 Clash Verge：走 ShellExecute，参数由 shell 处理，子进程不受本进程生命周期影响。
+fn start_verge() -> Result<(), String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    if verge_app_running() {
+        return Ok(());
+    }
+    let exe = verge_exe_path().ok_or_else(|| "没找到 Clash Verge 主程序".to_string())?;
+    let file = HSTRING::from(exe.to_string_lossy().to_string());
+    let dir = exe
+        .parent()
+        .map(|dir| HSTRING::from(dir.to_string_lossy().to_string()))
+        .unwrap_or_default();
+    let result = unsafe {
+        ShellExecuteW(
+            HWND::default(),
+            windows::core::w!("open"),
+            PCWSTR::from_raw(file.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::from_raw(dir.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    };
+    // 返回值 <= 32 表示失败。
+    if result.0 as usize <= 32 {
+        return Err("启动 Clash Verge 失败".into());
+    }
+    Ok(())
+}
+
+fn stop_verge() -> Result<(), String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+
+    let procs = verge_procs();
+    if procs.is_empty() {
+        return Ok(());
+    }
+    let mut failed = 0;
+    for (pid, _) in procs {
+        unsafe {
+            match OpenProcess(PROCESS_TERMINATE, false, pid) {
+                Ok(handle) => {
+                    if TerminateProcess(handle, 0).is_err() {
+                        failed += 1;
+                    }
+                    let _ = CloseHandle(handle);
+                }
+                Err(_) => failed += 1,
+            }
+        }
+    }
+    if failed > 0 && verge_app_running() {
+        return Err("关闭 Clash Verge 失败".into());
+    }
+    Ok(())
+}

@@ -2370,21 +2370,22 @@ impl App {
                         ui.add_enabled_ui(on,|ui|self.performance_settings(ui));
                     }
                     SETTINGS_TAB_PROXY=>{
-                        let on=self.settings_feature_header(ui,crate::app::PROXY_PAGE,crate::tr!("一键开关 Windows 系统代理", "Toggle the Windows system proxy"),|_,_|{});
+                        let on=self.settings_feature_header(ui,crate::app::PROXY_PAGE,crate::tr!("一键启动或关闭 Clash Verge", "Start or quit Clash Verge in one click"),|_,_|{});
                         let snapshot=self.proxy.snapshot();
                         ui.add_enabled_ui(on,|ui|{
                             settings_label(ui,crate::tr!("状态","Status"));
                             settings_card(ui,|ui|{
-                                let (title,detail)=if snapshot.running {
-                                    (format!("Clash Verge {}",snapshot.version),
-                                     if snapshot.sysproxy {
-                                         crate::tr!("系统代理已开启，流量经 127.0.0.1 本地端口转发","System proxy is on; traffic goes through the local port").to_string()
-                                     }else{
-                                         crate::tr!("系统代理已关闭，当前直接联网","System proxy is off; traffic goes out directly").to_string()
-                                     })
+                                let (title,detail)=if snapshot.app_running {
+                                    let title=if snapshot.version.is_empty(){
+                                        crate::tr!("Clash Verge 运行中","Clash Verge is running").to_string()
+                                    }else{
+                                        format!("Clash Verge {} {}",snapshot.version,crate::tr!("运行中","running"))
+                                    };
+                                    (title,
+                                     crate::tr!("关掉开关会结束 Clash Verge 主程序","Turning the switch off quits the Clash Verge app").to_string())
                                 }else{
                                     (crate::tr!("Clash Verge 未运行","Clash Verge is not running").to_string(),
-                                     crate::tr!("启动 Clash Verge 后开关才可用","Start Clash Verge and the switch becomes available").to_string())
+                                     crate::tr!("打开开关会从安装目录启动它","Turning the switch on launches it from its install folder").to_string())
                                 };
                                 ui.label(egui::RichText::new(title).size(13.0));
                                 ui.label(egui::RichText::new(detail).size(11.5).color(egui::Color32::from_rgb(150,150,158)));
@@ -2392,8 +2393,8 @@ impl App {
                             settings_label(ui,crate::tr!("说明","About"));
                             settings_card(ui,|ui|{
                                 ui.label(egui::RichText::new(crate::tr!(
-                                    "打开后写入系统代理设置并立即通知系统刷新；关闭即恢复直连。代理软件本身仍在托盘运行。",
-                                    "Turning it on writes the system proxy settings and refreshes them immediately; turning it off restores direct access. The proxy app keeps running in the tray.")).size(11.5).color(egui::Color32::from_rgb(150,150,158)));
+                                    "开关只负责启动和关闭 Clash Verge 本体：打开会拉起主程序，关闭会结束它。系统代理设置与后台核心服务不受影响。",
+                                    "The switch only starts and quits the Clash Verge app. The system proxy setting and the background core service are left untouched.")).size(11.5).color(egui::Color32::from_rgb(150,150,158)));
                             });
                             settings_label(ui,crate::tr!("岛上常驻", "Always on the Island"));
                             settings_card(ui,|ui|{
