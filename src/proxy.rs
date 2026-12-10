@@ -471,10 +471,17 @@ fn notify_proxy_changed() {
 // ————————————————— Clash Verge 本体 —————————————————
 
 const VERGE_EXE: &str = "clash-verge.exe";
+/// 代理核心，随 Clash Verge 一起起来。
+const CORE_EXE: &str = "verge-mihomo.exe";
 const VERGE_EXE_PRETTY: &str = "Clash Verge.exe";
 
 /// 列出所有 clash-verge.exe 进程，顺带带上可读出来的可执行路径。
 fn verge_procs() -> Vec<(u32, Option<PathBuf>)> {
+    procs_named(VERGE_EXE)
+}
+
+/// 按进程名（不区分大小写）列进程，顺带读出可执行路径。
+fn procs_named(wanted: &str) -> Vec<(u32, Option<PathBuf>)> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -488,7 +495,7 @@ fn verge_procs() -> Vec<(u32, Option<PathBuf>)> {
         if Process32FirstW(snapshot, &mut entry).is_ok() {
             loop {
                 let name = String::from_utf16_lossy(&entry.szExeFile);
-                if name.trim_end_matches('\0').eq_ignore_ascii_case(VERGE_EXE) {
+                if name.trim_end_matches('\0').eq_ignore_ascii_case(wanted) {
                     let pid = entry.th32ProcessID;
                     let mut path = None;
                     if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
@@ -636,33 +643,76 @@ fn start_verge() -> Result<(), String> {
     if result.0 as usize <= 32 {
         return Err("启动 Clash Verge 失败".into());
     }
+    // 核心由服务拉起，等端口通了再把系统代理指过去，否则刚起来那几秒网页会打不开。
+    let address = proxy_address();
+    if sysproxy_wanted() {
+        for _ in 0..40 {
+            if port_open(&address) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        write_sysproxy(true, &address)?;
+    }
     Ok(())
 }
 
-fn stop_verge() -> Result<(), String> {
+/// Verge 自己配置里是否开着系统代理，默认按开处理。
+fn sysproxy_wanted() -> bool {
+    for path in verge_config_paths("verge.yaml") {
+        let Ok(text) = fs::read_to_string(&path) else { continue };
+        if let Some(value) = yaml_value(&text, "enable_system_proxy") {
+            return value.trim() != "false";
+        }
+    }
+    true
+}
+
+/// 地址上有没有程序在监听，用来等核心就绪。
+fn port_open(address: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+
+    let Ok(mut addrs) = address.to_socket_addrs() else { return false };
+    let Some(addr) = addrs.next() else { return false };
+    TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
+}
+
+/// 结束指定名字的所有进程，返回成功结束的个数。
+fn kill_named(name: &str) -> usize {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 
-    let procs = verge_procs();
-    if procs.is_empty() {
-        return Ok(());
-    }
-    let mut failed = 0;
-    for (pid, _) in procs {
+    let mut killed = 0;
+    for (pid, _) in procs_named(name) {
         unsafe {
-            match OpenProcess(PROCESS_TERMINATE, false, pid) {
-                Ok(handle) => {
-                    if TerminateProcess(handle, 0).is_err() {
-                        failed += 1;
-                    }
-                    let _ = CloseHandle(handle);
+            if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                if TerminateProcess(handle, 0).is_ok() {
+                    killed += 1;
                 }
-                Err(_) => failed += 1,
+                let _ = CloseHandle(handle);
             }
         }
     }
-    if failed > 0 && verge_app_running() {
-        return Err("关闭 Clash Verge 失败".into());
+    killed
+}
+
+/// 彻底关停：先退主程序，再停核心，最后关掉系统代理，保证流量不再走 Clash。
+fn stop_verge() -> Result<(), String> {
+    kill_named(VERGE_EXE);
+    kill_named(CORE_EXE);
+    // 服务可能在主程序退出时把核心又拉起来，等一下再补一刀。
+    std::thread::sleep(Duration::from_millis(400));
+    if kill_named(CORE_EXE) > 0 {
+        std::thread::sleep(Duration::from_millis(250));
     }
-    Ok(())
+    // 系统代理先关掉，否则没有程序在 7897 上接活，浏览器会直接打不开网页。
+    let proxy_result = write_sysproxy(false, &proxy_address());
+    std::thread::sleep(Duration::from_millis(150));
+
+    // 核心由 clash-verge-service 以系统权限拉起，普通权限杀不掉；系统代理已关、TUN 没开，
+    // 流量到此已经是直连，核心留着也不会被用到。
+    if !procs_named(CORE_EXE).is_empty() {
+        let _ = kill_named(CORE_EXE);
+    }
+    proxy_result
 }

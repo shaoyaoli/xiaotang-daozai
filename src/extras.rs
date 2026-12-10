@@ -2370,7 +2370,7 @@ impl App {
                         ui.add_enabled_ui(on,|ui|self.performance_settings(ui));
                     }
                     SETTINGS_TAB_PROXY=>{
-                        let on=self.settings_feature_header(ui,crate::app::PROXY_PAGE,crate::tr!("一键启动或关闭 Clash Verge", "Start or quit Clash Verge in one click"),|_,_|{});
+                        let on=self.settings_feature_header(ui,crate::app::PROXY_PAGE,crate::tr!("一键启动或彻底关停 Clash Verge", "Start or fully stop Clash Verge in one click"),|_,_|{});
                         let snapshot=self.proxy.snapshot();
                         ui.add_enabled_ui(on,|ui|{
                             settings_label(ui,crate::tr!("状态","Status"));
@@ -2382,7 +2382,7 @@ impl App {
                                         format!("Clash Verge {} {}",snapshot.version,crate::tr!("运行中","running"))
                                     };
                                     (title,
-                                     crate::tr!("关掉开关会结束 Clash Verge 主程序","Turning the switch off quits the Clash Verge app").to_string())
+                                     crate::tr!("关掉会退主程序并关掉系统代理","Turning it off quits the app and disables the system proxy").to_string())
                                 }else{
                                     (crate::tr!("Clash Verge 未运行","Clash Verge is not running").to_string(),
                                      crate::tr!("打开开关会从安装目录启动它","Turning the switch on launches it from its install folder").to_string())
@@ -2393,8 +2393,8 @@ impl App {
                             settings_label(ui,crate::tr!("说明","About"));
                             settings_card(ui,|ui|{
                                 ui.label(egui::RichText::new(crate::tr!(
-                                    "开关只负责启动和关闭 Clash Verge 本体：打开会拉起主程序，关闭会结束它。系统代理设置与后台核心服务不受影响。",
-                                    "The switch only starts and quits the Clash Verge app. The system proxy setting and the background core service are left untouched.")).size(11.5).color(egui::Color32::from_rgb(150,150,158)));
+                                    "打开会拉起 Clash Verge，并把系统代理指向它的混合端口；关闭会退主程序、关掉系统代理，流量直接走本机网络。",
+                                    "Turning it on launches Clash Verge and points the system proxy at its mixed port. Turning it off quits the app and disables the system proxy, so traffic goes out directly.")).size(11.5).color(egui::Color32::from_rgb(150,150,158)));
                             });
                             settings_label(ui,crate::tr!("岛上常驻", "Always on the Island"));
                             settings_card(ui,|ui|{
@@ -3521,5 +3521,3 @@ fn support_codes_are_cropped_small_and_released_when_hidden(){
     let _=ctx.run(Default::default(),|_|{});
     assert_eq!(ctx.tex_manager().read().allocated().filter(|(_,meta)|meta.name=="qr").count(),0,"收起后应释放收款码贴图");
 }
-
-
