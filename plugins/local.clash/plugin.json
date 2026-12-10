@@ -1,0 +1,33 @@
+{
+  "id": "local.clash",
+  "name": "网络代理",
+  "titleAccent": "代理",
+  "navigationIcon": {
+    "path": "M12 3C7 3 3 7 3 12C3 17 7 21 12 21C17 21 21 17 21 12C21 7 17 3 12 3ZM3.6 12H20.4M12 3C9.6 5.2 8.3 8.4 8.3 12C8.3 15.6 9.6 18.8 12 21C14.4 18.8 15.7 15.6 15.7 12C15.7 8.4 14.4 5.2 12 3Z",
+    "background": "#3D6BF5"
+  },
+  "author": "31412",
+  "version": "1.0.0",
+  "api": 1,
+  "runtime": "js",
+  "entry": "main.js",
+  "cover": "cover.png",
+  "owner": "status",
+  "capabilities": ["status.page", "status.canvas", "action", "timer", "storage"],
+  "refreshSeconds": 5,
+  "dataVersion": 1,
+  "permissions": {
+    "source.read": "loopback",
+    "source.write": "loopback"
+  },
+  "loopbackDefaultUrl": "http://127.0.0.1:48767/state",
+  "writeSources": [
+    { "key": "toggle", "path": "/toggle" },
+    { "key": "mode", "path": "/mode" }
+  ],
+  "statusLayout": {
+    "components": [{ "type": "canvas" }],
+    "style": { "accent": "#3D6BF5", "density": "compact", "surface": "plain" }
+  },
+  "settings": []
+}
