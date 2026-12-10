@@ -6,6 +6,8 @@
 // 点哪张下面详情就换成哪条曲线。配色、字级、玻璃卡的质感都照 performance_ui.rs 抄。
 
 var W = 387;
+// 页面右边那道圆形「下一页」箭头压在画布右缘上，页签条要让出这一段，否则最右那个页签点不到
+var TAB_W = 377;
 var TAB_H = 50;
 var TAB_GAP = 5;
 var BODY_Y = TAB_H + 7;
@@ -124,9 +126,9 @@ function line(nodes, pts, areaBase, color, width, grad) {
     if (areaBase !== null && areaBase !== undefined && grad) {
         nodes.push({ points: pts, area: areaBase, fill: grad });
     }
-    nodes.push({ points: pts, stroke: a(color, 0.06), width: width * 4.5 });
-    nodes.push({ points: pts, stroke: a(color, 0.16), width: width * 2.2 });
-    nodes.push({ points: pts, stroke: mix(color, "#FFFFFF", 0.18), width: width, cap: "round" });
+    nodes.push({ points: pts, stroke: a(color, 0.035), width: width * 4.2 });
+    nodes.push({ points: pts, stroke: a(color, 0.1), width: width * 2 });
+    nodes.push({ points: pts, stroke: mix(color, "#FFFFFF", 0.16), width: width, cap: "round" });
     return pts[pts.length - 1];
 }
 
@@ -269,7 +271,7 @@ function buildCanvas(st, sel) {
     var pick = metrics[index];
 
     // ---- 页签条：选中那块是 RAISED 实底 + 主色细边，没选中的完全透明（照系统性能）
-    var tabW = (W - TAB_GAP * 4) / 5;
+    var tabW = (TAB_W - TAB_GAP * 4) / 5;
     for (var k = 0; k < metrics.length; k++) {
         var mt = metrics[k];
         var tx = k * (tabW + TAB_GAP);
@@ -294,7 +296,7 @@ function buildCanvas(st, sel) {
             });
             nodes.push({ points: sp, stroke: a(tabColor, 0.5 + 0.5 * (on ? 1 : 0)), width: 1, cap: "round" });
         }
-        nodes.push({ rect: [tx, 0, tabW, TAB_H], r: 9, fill: "#00000000", hit: { action: "sel-" + mt.key } });
+        nodes.push({ rect: [tx, 0, tabW, TAB_H], r: 9, fill: "#FFFFFF06", hit: { action: "sel-" + mt.key } });
     }
 
     // ---- 详情：不套卡片，直接落在页面底色上，只用一条 GRID 竖线分左右（照系统性能）
@@ -379,7 +381,7 @@ function buildCanvas(st, sel) {
         var grad = pick.symmetric
             ? { linear: [[0, plot[1]], [0, plot[1] + plot[3]]], stops: [[0, a(sc, 0.20)], [0.5, a(sc, 0.015)], [1, a(sc, 0.20)]] }
             : { linear: [[0, plot[1]], [0, plot[1] + plot[3]]], stops: [[0, a(sc, 0.30)], [0.55, a(sc, 0.10)], [1, a(sc, 0)]] };
-        var end = line(nodes, pr.pts, pr.base, sc, pick.key === "all" ? 0.9 : 0.8, grad);
+        var end = line(nodes, pr.pts, pr.base, sc, pick.key === "all" ? 0.75 : 0.65, grad);
         if (end && s === seriesList.length - 1) lastDot = [end, sc];
     }
     if (lastDot) nodes.push({ circle: [lastDot[0][0], lastDot[0][1], 2.2], fill: lastDot[1] });
@@ -475,20 +477,26 @@ function summaryText(st) {
     };
 }
 
+// 上一次取到的 state。点页签时宿主不一定把 source 一起传回来，留一份在模块里兜底，
+// 免得切换时画面掉成“未连接”。
+var LAST_STATE = null;
+
 function refresh(input) {
     var st = parseState(input.source);
+    if (st) LAST_STATE = st;
     var sel = (input.storage && input.storage.sel) || "pv";
     return {
-        status: summaryText(st),
-        canvas: buildCanvas(st, sel),
-        storage: { sel: sel, state: st }
+        status: summaryText(st || LAST_STATE),
+        canvas: buildCanvas(st || LAST_STATE, sel),
+        storage: { sel: sel }
     };
 }
 
 function action(input) {
-    var st = parseState(input.source) || ((input.storage && input.storage.state) || null);
+    var st = parseState(input.source) || LAST_STATE || null;
+    if (st) LAST_STATE = st;
     var sel = (input.storage && input.storage.sel) || "pv";
     var id = input.action && input.action.id;
     if (id && id.indexOf("sel-") === 0) sel = id.slice(4);
-    return { status: summaryText(st), canvas: buildCanvas(st, sel), storage: { sel: sel, state: st } };
+    return { status: summaryText(st), canvas: buildCanvas(st, sel), storage: { sel: sel } };
 }
