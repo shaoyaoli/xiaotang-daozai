@@ -1,22 +1,20 @@
 // 岛仔「光伏」插件 · 主入口
 // 数据来自本机桥：http://127.0.0.1:48770/state（H:\SiseliBridge\siseli_bridge.py）
-// 逆变器：安徽海尚 HE200-6500-T。云端 5 分钟一条记录，桥每分钟拉一次，附带近 4 小时曲线。
+// 逆变器：安徽海尚 HE200-6500-T。云端 5 分钟一条记录，桥每分钟拉一次，带当天 00:00 起的 24 小时序列。
 //
-// 版式与配色完全照岛仔「系统性能」页：同一套玻璃卡（暗底 + 主色 3.5% 渐隐 + 主色细描边）、
-// 同一套字（标签 10 Regular / 大读数 26 Bold / 副行 9.5 / 脚注 8.5），块状排布照 CPU、显卡、
-// 内存、磁盘、网络那样一格一格来。五个板块：发电、电池、市电、负载、四路合集。
+// 版式照岛仔「系统性能」：上面一排可选页签（发电 / 电池 / 市电 / 负载 / 四路），每个页签带当前读数，
+// 点哪张下面详情就换成哪条曲线。配色、字级、玻璃卡的质感都照 performance_ui.rs 抄。
 
 var W = 387;
-var GAP = 7;
-var CARD_H = 134;
-var STRIP_Y = CARD_H + GAP;
-var STRIP_H = 58;
-var BIG_Y = STRIP_Y + STRIP_H + GAP;
-var BIG_H = 146;
+var TAB_H = 58;
+var TAB_GAP = 5;
+var BODY_Y = TAB_H + 7;
+var BODY_H = 291;
 var VIEW = 356;
 
-// 系统性能页的取色（src/performance_ui.rs 里的常量，原样搬过来）
+// 系统性能页的取色（src/performance_ui.rs 的常量，原样搬过来）
 var SURFACE = "#181A1E";
+var RAISED = "#24272D";
 var INK = "#ECF0F4";
 var MUTED = "#969EA8";
 var FAINT = "#626872";
@@ -25,6 +23,8 @@ var C_PV = "#63DACF";   // 处理器那支青
 var C_BATT = "#E9BD75"; // 内存那支琥珀
 var C_GRID = "#6EB2FA"; // 网络那支蓝
 var C_LOAD = "#AB9CF5"; // 显卡那支紫
+
+var RATED = 6.5; // HE200-6500-T 额定 6.5 kW，环形表按它算占比
 
 function parseState(source) {
     if (!source || source.status !== "ready" || !source.text) return null;
@@ -47,21 +47,19 @@ function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
 }
 
-// #RRGGBB + 0..1 透明度 → #RRGGBBAA
 function a(hex, al) {
     var v = Math.round(clamp(al, 0, 1) * 255);
     var t = (v < 16 ? "0" : "") + v.toString(16).toUpperCase();
     return hex + t;
 }
 
-// 功率：日常在 0.7~4 kW 之间，两位小数最合适
 function fmtKw(kw) {
     var x = Math.abs(kw);
     if (x >= 10) return kw.toFixed(1);
     return kw.toFixed(2);
 }
 
-function signed(kw, dash) {
+function signed(kw) {
     if (Math.abs(kw) < 0.005) return "0.00";
     return (kw < 0 ? "−" : "+") + Math.abs(kw).toFixed(2);
 }
@@ -73,14 +71,18 @@ function fmtKwh(v) {
     return v.toFixed(2);
 }
 
+function hm(ts) {
+    var d = new Date((ts + 8 * 3600) * 1000);
+    var hh = d.getUTCHours();
+    var mm = d.getUTCMinutes();
+    return (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm;
+}
+
 function clockOf(iso) {
     var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(iso || "");
     if (!m) return "";
     var utc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
-    var d = new Date(utc + 8 * 3600 * 1000);
-    var hh = d.getUTCHours();
-    var mm = d.getUTCMinutes();
-    return (hh < 10 ? "0" : "") + hh + ":" + (mm < 10 ? "0" : "") + mm;
+    return hm(utc / 1000);
 }
 
 function agoOf(sec) {
@@ -88,36 +90,6 @@ function agoOf(sec) {
     if (s < 90) return "刚刚";
     if (s < 3600) return Math.round(s / 60) + " 分钟前";
     return Math.round(s / 3600) + " 小时前";
-}
-
-// ---------------------------------------------------------------- 玻璃卡
-// 系统性能的 overview_card_frame：暗底一块、主色从上到下 0→3.5% 的染色、一圈 1 点主色细边。
-function card(nodes, x, y, w, h, color, r) {
-    var rad = r === undefined ? 11 : r;
-    nodes.push({ rect: [x, y, w, h], r: rad, fill: SURFACE });
-    nodes.push({
-        rect: [x, y, w, h], r: rad,
-        fill: { linear: [[x, y], [x, y + h]], stops: [[0, a(color, 0)], [1, a(color, 0.035)]] }
-    });
-    nodes.push({ rect: [x + 0.5, y + 0.5, w - 1, h - 1], r: rad - 0.5, stroke: a(color, 0.16), width: 1 });
-}
-
-// 标签：颜色小圆点 + 10 号常规字，跟系统性能卡头一模一样
-function head(nodes, x, y, w, label, color) {
-    nodes.push({ circle: [x + 12, y + 15, 2.4], fill: color });
-    nodes.push({ text: label, at: [x + 19, y + 18], size: 10, weight: 400, fill: MUTED });
-}
-
-function note(nodes, right, y, text, color) {
-    nodes.push({ text: text, at: [right, y], size: 8.5, weight: 400, align: "right", fill: color || FAINT });
-}
-
-// 大读数：26 号粗体 + 11 号单位
-function big(nodes, x, y, text, unit, color) {
-    var w = estimate(text, 26, 700);
-    nodes.push({ text: text, at: [x, y], size: 26, weight: 700, fill: color || INK });
-    if (unit) nodes.push({ text: unit, at: [x + w + 5, y], size: 11, weight: 600, fill: MUTED });
-    return w;
 }
 
 // 数字按 0.6 个字宽、小数点 0.3 估宽，只用来给单位定位
@@ -133,59 +105,76 @@ function estimate(text, size, weight) {
     return w * (weight >= 700 ? 1.02 : 1);
 }
 
-// 一条曲线：先向基线渐隐的面积，再叠霓虹三层（宽光 / 中光 / 亮芯）
-function line(nodes, values, rect, maxAbs, color, width, fillAlpha, symmetric) {
-    var nv = values ? values.length : 0;
-    if (nv < 2) return null;
+// ---------------------------------------------------------------- 基础件
+// 系统性能的玻璃卡：暗底 + 主色自上而下 0→3.5% 的染色 + 一圈 1 点主色细边
+function card(nodes, x, y, w, h, color, r, stroke) {
+    var rad = r === undefined ? 11 : r;
+    nodes.push({ rect: [x, y, w, h], r: rad, fill: SURFACE });
+    nodes.push({
+        rect: [x, y, w, h], r: rad,
+        fill: { linear: [[x, y], [x, y + h]], stops: [[0, a(color, 0)], [1, a(color, 0.035)]] }
+    });
+    nodes.push({ rect: [x + 0.5, y + 0.5, w - 1, h - 1], r: rad - 0.5, stroke: a(color, stroke === undefined ? 0.16 : stroke), width: 1 });
+}
+
+// 一条曲线：向基线渐隐的面积 + 三层霓虹（宽光 6% / 中光 16% / 亮芯），线细一点更精致
+function line(nodes, pts, base, color, width, fillAlpha) {
+    if (!pts || pts.length < 2) return null;
+    if (fillAlpha > 0) nodes.push({ points: pts, area: base, fill: a(color, fillAlpha) });
+    nodes.push({ points: pts, stroke: a(color, 0.055), width: width * 4 });
+    nodes.push({ points: pts, stroke: a(color, 0.15), width: width * 2 });
+    nodes.push({ points: pts, stroke: color, width: width, cap: "round" });
+    return pts[pts.length - 1];
+}
+
+// 序列 → 点（x 按当天 0~24 时铺满，曲线只画到此刻）
+function project(series, ts, rect, maxAbs, symmetric) {
     var x0 = rect[0];
     var y0 = rect[1];
     var w = rect[2];
     var h = rect[3];
     var base = symmetric ? y0 + h / 2 : y0 + h;
-    var half = symmetric ? h / 2 - 1.5 : h - 1.5;
-    var step = w / (nv - 1);
+    var half = symmetric ? h / 2 - 2 : h - 2;
     var pts = [];
-    for (var i = 0; i < nv; i++) {
-        var f = clamp(n(values[i], 0) / maxAbs, -1, 1);
-        pts.push([x0 + i * step, base - half * f]);
+    for (var i = 0; i < series.length && i < ts.length; i++) {
+        var f = clamp(n(series[i], 0) / maxAbs, -1, 1);
+        pts.push([x0 + w * (ts[i] / 86400), base - half * f]);
     }
-    if (fillAlpha > 0) nodes.push({ points: pts, area: base, fill: a(color, fillAlpha) });
-    if (width > 0) {
-        nodes.push({ points: pts, stroke: a(color, 0.06), width: width * 4.5 });
-        nodes.push({ points: pts, stroke: a(color, 0.16), width: width * 2.2 });
-        nodes.push({ points: pts, stroke: color, width: width, cap: "round" });
-    }
-    return pts[pts.length - 1];
+    return { pts: pts, base: base };
 }
 
-// 刻度：取 70 分位再放大，个别尖峰顶到边，正常波动铺满画布
-function scaleOf(values, floor) {
-    var abs = [];
-    for (var i = 0; i < values.length; i++) abs.push(Math.abs(n(values[i], 0)));
-    if (!abs.length) return floor;
-    abs.sort(function (p, q) { return p - q; });
-    var p70 = abs[Math.min(abs.length - 1, Math.floor(abs.length * 0.7))];
-    return Math.max(floor, p70 * 1.8);
+function peakOf(series) {
+    var m = 0;
+    for (var i = 0; i < series.length; i++) m = Math.max(m, Math.abs(n(series[i], 0)));
+    return m;
 }
 
-function seriesOf(st) {
-    var sp = (st && st.spark) || {};
-    var pv = [];
-    var pvm = sp.pv || [];
-    for (var i = 0; i < pvm.length; i++) pv.push(n(pvm[i], 0) / 1000);
-    var load = sp.load || [];
-    var grid = sp.grid || [];
-    // 电池功率 = 负载 − 光伏 + 市电。市电为负（取电）时电池出力更多，为正（送电）时充电更快。
-    // 这台机器的 BMS 没接线，逆变器不上报电池电流，只能按功率平衡算。
-    var batt = [];
-    for (var j = 0; j < load.length && j < grid.length && j < pv.length; j++) {
-        batt.push(n(load[j], 0) - pv[j] + n(grid[j], 0));
+function spanOf(series) {
+    var lo = 0;
+    var hi = 0;
+    for (var i = 0; i < series.length; i++) {
+        var v = n(series[i], 0);
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
     }
-    return { pv: pv, load: load, grid: grid, batt: batt };
+    var pad = Math.max(0.3, Math.max(-lo, hi) * 0.12);
+    return { lo: lo - pad, hi: hi + pad };
+}
+
+// 页签里那条压到 14 点高的小曲线
+function sparkPts(ts, series, rect, maxAbs) {
+    var m = ts.length;
+    var step = Math.max(1, Math.floor(m / 26));
+    var out = [];
+    for (var i = 0; i < m; i += step) {
+        var f = clamp(n(series[i], 0) / maxAbs, -1, 1);
+        out.push([rect[0] + rect[2] * (ts[i] / 86400), rect[1] + rect[3] / 2 - (rect[3] / 2 - 1) * f]);
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------- 画布
-function buildCanvas(st) {
+function buildCanvas(st, sel) {
     var nodes = [];
     if (!st) {
         card(nodes, 0, 0, W, 96, C_PV, 14);
@@ -200,6 +189,7 @@ function buildCanvas(st) {
 
     var soc = n(st.battery && st.battery.soc, 0);
     var battV = n(st.battery && st.battery.voltage, 0);
+    var battKw = n(st.battery && st.battery.powerKw, 0);
     var pvKw = n(st.pv && st.pv.power, 0) / 1000;
     var pvV = n(st.pv && st.pv.voltage, 0);
     var pvA = n(st.pv && st.pv.current, 0);
@@ -207,7 +197,6 @@ function buildCanvas(st) {
     var loadV = n(st.load && st.load.voltage, 0);
     var loadA = n(st.load && st.load.current, 0);
     var loadVa = n(st.load && st.load.apparent, 0);
-    var loadPct = n(st.load && st.load.percent, 0);
     var gridKw = n(st.grid && st.grid.powerKw, 0);
     var gridV = n(st.grid && st.grid.voltage, 0);
     var gridA = n(st.grid && st.grid.current, 0);
@@ -219,134 +208,242 @@ function buildCanvas(st) {
     var total = n(st.energy && st.energy.total, 0);
     var stale = !!st.stale;
     var low = soc > 0 && soc < 25;
-    // 市电：负 = 从电网取电，正 = 往电网送电（读了几百条记录核对过功率平衡）
-    var battKw = loadKw - pvKw + gridKw;
-    var spark = seriesOf(st);
     var clock = clockOf(st.updatedAt);
-    var colW = (W - GAP * 2) / 3;
-
-    // ---- 1 发电功率
-    var x = 0;
-    card(nodes, x, 0, colW, CARD_H, C_PV);
-    head(nodes, x, 0, colW, "发电功率", C_PV);
-    big(nodes, x + 11, 54, pvKw.toFixed(2), "kW", pvKw > 0.01 ? INK : MUTED);
-    nodes.push({
-        text: pvKw > 0.01 ? pvV.toFixed(0) + " V · " + pvA.toFixed(1) + " A" : "夜间 · 无输入",
-        at: [x + 11, 70], size: 9.5, fill: MUTED, max_width: colW - 20
-    });
-    line(nodes, spark.pv, [x + 10, 78, colW - 20, 30], Math.max(0.5, scaleOf(spark.pv, 0.5)), C_PV, 1.1, 0.18, false);
-    nodes.push({ text: "今日发电", at: [x + 11, 122], size: 8.5, fill: MUTED });
-    nodes.push({ text: fmtKwh(day) + " kWh", at: [x + colW - 10, 122], size: 8.5, weight: 700, align: "right", fill: INK });
-
-    // ---- 2 电池功率
-    x = colW + GAP;
-    var battIdle = Math.abs(battKw) < 0.05;
-    card(nodes, x, 0, colW, CARD_H, C_BATT);
-    head(nodes, x, 0, colW, "电池功率", C_BATT);
-    note(nodes, x + colW - 10, 18, "SOC " + Math.round(soc) + "%", low ? HOT : FAINT);
-    big(nodes, x + 11, 54, battIdle ? "0.00" : signed(battKw), "kW", INK);
-    nodes.push({
-        text: battIdle ? "待机" : (battKw > 0 ? "放电中" : "充电中"),
-        at: [x + 11, 70], size: 9.5, fill: MUTED, max_width: colW - 20
-    });
-    // 放电在零线以上，充电在零线以下
-    line(nodes, spark.batt, [x + 10, 78, colW - 20, 30], scaleOf(spark.batt, 0.6), C_BATT, 1.1, 0.18, true);
-    nodes.push({ text: "电池电压", at: [x + 11, 122], size: 8.5, fill: MUTED });
-    nodes.push({ text: battV.toFixed(1) + " V", at: [x + colW - 10, 122], size: 8.5, weight: 700, align: "right", fill: INK });
-
-    // ---- 3 A 相市电功率
-    x = (colW + GAP) * 2;
-    card(nodes, x, 0, colW, CARD_H, C_GRID);
-    head(nodes, x, 0, colW, "A 相市电", C_GRID);
-    note(nodes, x + colW - 10, 18, hz.toFixed(2) + " Hz", FAINT);
-    big(nodes, x + 11, 54, Math.abs(gridKw) < 0.005 ? "0.00" : signed(gridKw), "kW", INK);
-    nodes.push({
-        text: gridKw < -0.005 ? "从电网取电" : (gridKw > 0.005 ? "往电网送电" : "不取不送"),
-        at: [x + 11, 70], size: 9.5, fill: MUTED, max_width: colW - 20
-    });
-    line(nodes, spark.grid, [x + 10, 78, colW - 20, 30], scaleOf(spark.grid, 0.6), C_GRID, 1.1, 0.18, true);
-    nodes.push({ text: "电网电压", at: [x + 11, 122], size: 8.5, fill: MUTED });
-    nodes.push({ text: gridV.toFixed(0) + " V", at: [x + colW - 10, 122], size: 8.5, weight: 700, align: "right", fill: INK });
-
-    // ---- 4 A 相负载功率（窄条，照磁盘、网络那两张卡）
-    var sy = STRIP_Y;
-    card(nodes, 0, sy, W, STRIP_H, C_LOAD);
-    head(nodes, 0, sy, W, "A 相负载功率", C_LOAD);
-    note(nodes, W - 10, sy + 18, loadA.toFixed(1) + " A · " + loadV.toFixed(0) + " V", FAINT);
-    nodes.push({ text: fmtKw(loadKw), at: [11, sy + 44], size: 18, weight: 700, fill: INK });
-    nodes.push({
-        text: "kW", at: [11 + estimate(fmtKw(loadKw), 18, 700) + 4, sy + 44],
-        size: 9.5, weight: 600, fill: MUTED
-    });
-    note(nodes, W - 10, sy + 44, "近 4 小时峰值 " + fmtKw(Math.max.apply(null, spark.load.concat([0]))) + " kW", FAINT);
-    // 底部一根细玻璃条：负载占额定 6.5 kW 的比例
-    var bw = W - 22;
-    var lit = clamp(loadKw / 6.5, 0, 1) * bw;
-    nodes.push({ rect: [11, sy + 50, bw, 3.5], r: 1.75, fill: a(C_LOAD, 0.1) });
-    if (lit > 2) {
-        nodes.push({ rect: [11, sy + 50, lit, 3.5], r: 1.75, fill: C_LOAD });
-        nodes.push({ rect: [11, sy + 50, lit, 3.5], r: 1.75, fill: { linear: [[11, sy + 50], [11 + lit, sy + 50]], stops: [[0, a(C_LOAD, 0.15)], [1, "#FFFFFF40"]] } });
+    var today = st.today || {};
+    // 云端时间戳是 UTC 秒，要换算成「当天 0 点起的秒数」才能落在 0~24 时的横轴上
+    var startTs = n(today.startTs, 0);
+    var ts = [];
+    var raw = today.ts || [];
+    for (var i = 0; i < raw.length; i++) {
+        var off = n(raw[i], 0) - startTs;
+        if (off >= 0 && off <= 86400) ts.push(off);
     }
+    var S = {
+        pv: today.pv || [],
+        batt: today.batt || [],
+        grid: today.grid || [],
+        load: today.load || [],
+        soc: today.soc || []
+    };
 
-    // ---- 5 四路功率合集
-    var by = BIG_Y;
-    var all = spark.load.concat(spark.batt, spark.grid, spark.pv);
-    var bigMax = Math.max(0.8, Math.ceil(Math.max.apply(null, all.map(Math.abs)) * 1.06 * 10) / 10);
-    card(nodes, 0, by, W, BIG_H, C_PV);
-    head(nodes, 0, by, W, "四路功率", C_PV);
-    note(nodes, W - 10, by + 18, (clock ? clock + " · " : "") + "近 4 小时 · ±" + bigMax.toFixed(1) + " kW", FAINT);
-
-    var legend = [
-        ["发电", C_PV, fmtKw(pvKw)],
-        ["电池", C_BATT, battIdle ? "0.00" : signed(battKw)],
-        ["市电", C_GRID, signed(gridKw)],
-        ["负载", C_LOAD, fmtKw(loadKw)]
+    var metrics = [
+        {
+            key: "pv", name: "发电", color: C_PV, series: S.pv, cur: pvKw, text: fmtKw(pvKw),
+            big: pvKw.toFixed(2), unit: "kW", signed: false, symmetric: false,
+            sub: pvKw > 0.01 ? pvV.toFixed(0) + " V · " + pvA.toFixed(1) + " A" : "夜间 · 无输入",
+            rows: [["今日发电", fmtKwh(day) + " kWh"], ["本月", fmtKwh(month) + " kWh"], ["累计", fmtKwh(total) + " kWh"]],
+            pct: pvKw / RATED
+        },
+        {
+            key: "batt", name: "电池", color: C_BATT, series: S.batt, cur: battKw, text: signed(battKw),
+            big: Math.abs(battKw) < 0.005 ? "0.00" : signed(battKw), unit: "kW", signed: true, symmetric: true,
+            sub: Math.abs(battKw) < 0.05 ? "待机" : (battKw > 0 ? "放电中" : "充电中"),
+            rows: [["电池电压", battV.toFixed(1) + " V"], ["SOC", Math.round(soc) + "%"], ["循环功率", fmtKw(Math.abs(battKw)) + " kW"]],
+            pct: soc / 100
+        },
+        {
+            key: "grid", name: "市电", color: C_GRID, series: S.grid, cur: gridKw, text: signed(gridKw),
+            big: Math.abs(gridKw) < 0.005 ? "0.00" : signed(gridKw), unit: "kW", signed: true, symmetric: true,
+            sub: gridKw < -0.005 ? "从电网取电" : (gridKw > 0.005 ? "往电网送电" : "不取不送"),
+            rows: [["电网电压", gridV.toFixed(0) + " V"], ["电网电流", gridA.toFixed(2) + " A"], ["频率", hz.toFixed(2) + " Hz"]],
+            pct: Math.abs(gridKw) / RATED
+        },
+        {
+            key: "load", name: "负载", color: C_LOAD, series: S.load, cur: loadKw, text: fmtKw(loadKw),
+            big: fmtKw(loadKw), unit: "kW", signed: false, symmetric: false,
+            sub: loadA.toFixed(1) + " A · " + loadVa.toFixed(0) + " VA",
+            rows: [["负载电压", loadV.toFixed(0) + " V"], ["负载电流", loadA.toFixed(2) + " A"], ["视在功率", loadVa.toFixed(0) + " VA"]],
+            pct: loadKw / RATED
+        },
+        {
+            key: "all", name: "四路", color: C_PV, series: null, cur: null, text: "四路",
+            big: null, unit: "", signed: false, symmetric: true, sub: "", rows: [], pct: 0
+        }
     ];
-    var spread = (W - 20) / legend.length;
-    for (var g = 0; g < legend.length; g++) {
-        var lx = 10 + spread * g;
-        nodes.push({ circle: [lx + 2.5, by + 34, 2.4], fill: legend[g][1] });
-        nodes.push({ text: legend[g][0], at: [lx + 8, by + 37], size: 8.5, fill: MUTED });
-        nodes.push({ text: legend[g][2], at: [lx + 30, by + 37], size: 8.5, weight: 700, fill: INK });
+
+    var index = 0;
+    for (var m = 0; m < metrics.length; m++) if (metrics[m].key === sel) index = m;
+    var pick = metrics[index];
+
+    // ---- 页签条
+    var tabW = (W - TAB_GAP * 4) / 5;
+    var tabMax = 0.8;
+    for (var t = 0; t < 5; t++) if (metrics[t].series) tabMax = Math.max(tabMax, peakOf(metrics[t].series));
+    for (var k = 0; k < metrics.length; k++) {
+        var mt = metrics[k];
+        var tx = k * (tabW + TAB_GAP);
+        var on = k === index;
+        var tabColor = mt.key === "all" ? C_PV : mt.color;
+        // 整张页签可点：底板那块 rect 直接带 hit，点了就换详情
+        nodes.push({
+            rect: [tx, 0, tabW, TAB_H], r: 11,
+            fill: on ? mix(SURFACE, RAISED, 0.85) : SURFACE,
+            stroke: a(tabColor, on ? 0.5 : 0.1), width: 1,
+            hit: { action: "sel-" + mt.key }
+        });
+        nodes.push({
+            rect: [tx, 0, tabW, TAB_H], r: 11,
+            fill: { linear: [[tx, 0], [tx, TAB_H]], stops: [[0, a(tabColor, 0)], [1, a(tabColor, on ? 0.09 : 0.03)]] }
+        });
+        if (on) nodes.push({ line: [tx + 12, TAB_H - 0.8, tx + tabW - 12, TAB_H - 0.8], stroke: a(tabColor, 0.75), width: 1.4 });
+        nodes.push({ circle: [tx + 11, 15, 2.2], fill: tabColor });
+        nodes.push({ text: mt.name, at: [tx + 17, 18], size: 9.5, weight: on ? 600 : 400, fill: on ? INK : MUTED });
+        nodes.push({ text: mt.key === "all" ? "四条曲线" : mt.text, at: [tx + 11, 35], size: mt.key === "all" ? 9 : 13.5, weight: 700, fill: on ? INK : mix(MUTED, INK, 0.35) });
+        if (mt.series && ts.length > 2) {
+            var selfMax = Math.max(0.3, peakOf(mt.series));
+            var sp = sparkPts(ts, mt.series, [tx + 8, 40, tabW - 16, 13], selfMax);
+            nodes.push({ points: sp, stroke: a(tabColor, on ? 0.8 : 0.35), width: 1, cap: "round" });
+        }
     }
 
-    var plot = [10, by + 44, W - 20, 74];
-    var midY = plot[1] + plot[3] / 2;
-    nodes.push({ line: [plot[0], midY, plot[0] + plot[2], midY], stroke: a(INK, 0.1), width: 1, dash: [3, 4] });
-
-    // 负载和市电互为镜像，负载先画垫底，发电放最后一条压上来
-    var palette = [C_LOAD, C_GRID, C_BATT, C_PV];
-    var rows = [spark.load, spark.grid, spark.batt, spark.pv];
-    var tail = [];
-    for (var r = 0; r < rows.length; r++) {
-        var end = line(nodes, rows[r], plot, bigMax, palette[r], 1.6, 0, true);
-        if (end) tail.push([end, palette[r]]);
-    }
-    for (var t = 0; t < tail.length; t++) {
-        nodes.push({ circle: [tail[t][0][0], tail[t][0][1], 2.4], fill: tail[t][1] });
-    }
-
+    // ---- 详情
+    var by = BODY_Y;
+    var color = pick.key === "all" ? C_PV : pick.color;
+    card(nodes, 0, by, W, BODY_H, color);
+    nodes.push({ circle: [12, by + 15, 2.4], fill: color });
+    nodes.push({ text: pick.name + "功率", at: [19, by + 18], size: 10, fill: MUTED });
     nodes.push({
-        text: "电池 = 负载 − 发电 + 市电（未接 BMS，按功率平衡推算）· 机温 " +
-            Math.round(invT) + "℃ · 风扇 " + Math.round(fan) + "%",
-        at: [10, by + 136], size: 8.5, fill: FAINT, max_width: W - 20
+        text: (clock ? clock + " · " : "") + "今日 24 小时", at: [W - 10, by + 18],
+        size: 8.5, align: "right", fill: stale ? HOT : FAINT
     });
 
-    if (stale) {
-        nodes.push({
-            text: "数据已 " + agoOf(st.ageSeconds) + "未更新", at: [W - 10, STRIP_Y + 30],
-            size: 8.5, align: "right", fill: HOT, max_width: W - 30
-        });
+    // 左列：大读数 + 环形占比
+    var heroText = pick.key === "all" ? "四条" : pick.big;
+    if (pick.key === "all") {
+        var legend = [
+            ["发电", C_PV, fmtKw(pvKw)],
+            ["电池", C_BATT, signed(battKw)],
+            ["市电", C_GRID, signed(gridKw)],
+            ["负载", C_LOAD, fmtKw(loadKw)]
+        ];
+        for (var g = 0; g < legend.length; g++) {
+            var ry = by + 48 + g * 26;
+            nodes.push({ circle: [14, ry - 4, 2.4], fill: legend[g][1] });
+            nodes.push({ text: legend[g][0], at: [21, ry], size: 9.5, fill: MUTED });
+            nodes.push({ text: legend[g][2], at: [86, ry], size: 9.5, weight: 700, align: "right", fill: INK });
+        }
+    } else {
+        nodes.push({ text: "当前", at: [11, by + 44], size: 8.5, fill: FAINT });
+        var heroW = estimate(heroText, 27, 700);
+        nodes.push({ text: heroText, at: [11, by + 74], size: 27, weight: 700, fill: INK });
+        if (pick.unit) nodes.push({ text: pick.unit, at: [11 + heroW + 5, by + 74], size: 10.5, weight: 600, fill: MUTED });
+        nodes.push({ text: pick.sub, at: [11, by + 92], size: 9.5, fill: pick.key === "batt" && low ? HOT : MUTED, max_width: 128 });
+        for (var r = 0; r < pick.rows.length; r++) {
+            var rowY = by + 118 + r * 18;
+            nodes.push({ text: pick.rows[r][0], at: [11, rowY], size: 8.5, fill: MUTED });
+            nodes.push({ text: pick.rows[r][1], at: [140, rowY], size: 8.5, weight: 700, align: "right", fill: INK });
+        }
+        // 环形占比：从正上方顺时针，两端圆头
+        var cx = 70;
+        var cy = by + 178;
+        var rad = 30;
+        nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: 360 }, stroke: a(color, 0.12), width: 5 });
+        var pv01 = clamp(Math.abs(pick.pct), 0, 1);
+        if (pv01 > 0.01) {
+            var sweepDeg = 360 * pv01;
+            nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: color, width: 5, cap: "round" });
+            nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: a("#FFFFFF", 0.35), width: 1.5, cap: "round" });
+        }
+        nodes.push({ text: Math.round(pv01 * 100) + "%", at: [cx, cy + 6], size: 15, weight: 700, align: "center", fill: INK });
+        nodes.push({ text: pick.key === "batt" ? "SOC" : "占额定", at: [cx, cy + 20], size: 8, align: "center", fill: FAINT });
     }
+
+    // 右列：当天 24 小时主曲线
+    var px = 152;
+    var plotW = W - px - 12;
+    var plot = [px, by + 40, plotW, 150];
+    var mid = plot[1] + plot[3] / 2;
+
+    // 竖向时刻线 0/6/12/18/24
+    for (var h = 0; h <= 24; h += 6) {
+        var gx = plot[0] + plot[2] * (h / 24);
+        nodes.push({ line: [gx, plot[1], gx, plot[1] + plot[3]], stroke: a(INK, h === 0 || h === 24 ? 0.1 : 0.055), width: 0.8 });
+        nodes.push({ text: (h < 10 ? "0" : "") + h, at: [gx, plot[1] + plot[3] + 12], size: 8, align: h === 0 ? "left" : (h === 24 ? "right" : "center"), fill: FAINT });
+    }
+
+    var seriesList = pick.key === "all"
+        ? [[S.load, C_LOAD], [S.grid, C_GRID], [S.batt, C_BATT], [S.pv, C_PV]]
+        : [[pick.series, color]];
+    var maxAbs = 0.5;
+    for (var q = 0; q < seriesList.length; q++) maxAbs = Math.max(maxAbs, peakOf(seriesList[q][0]));
+    maxAbs = Math.ceil(maxAbs * 1.1 * 10) / 10;
+
+    if (pick.symmetric) {
+        nodes.push({ line: [plot[0], mid, plot[0] + plot[2], mid], stroke: a(INK, 0.12), width: 0.8, dash: [3, 4] });
+    }
+    var lastDot = null;
+    for (var s = 0; s < seriesList.length; s++) {
+        var pr = project(seriesList[s][0], ts, plot, maxAbs, pick.symmetric);
+        var end = line(nodes, pr.pts, pr.base, seriesList[s][1], pick.key === "all" ? 1.4 : 1.2, pick.key === "all" ? 0 : 0.16);
+        if (end && s === seriesList.length - 1) lastDot = [end, seriesList[s][1]];
+    }
+    if (lastDot) nodes.push({ circle: [lastDot[0][0], lastDot[0][1], 2.6], fill: lastDot[1] });
+
+    nodes.push({ text: (pick.symmetric ? "±" : "") + maxAbs.toFixed(1) + " kW", at: [px, by + 34], size: 8, fill: FAINT });
+
+    // ---- 底部一行：峰值 / 均值 / 当前 / 时刻
+    nodes.push({ line: [11, by + 214, W - 11, by + 214], stroke: a(INK, 0.06), width: 0.8 });
+    var stats = pick.key === "all"
+        ? [["负载峰值", fmtKw(peakOf(S.load)) + " kW"], ["发电峰值", fmtKw(peakOf(S.pv)) + " kW"], ["取电峰值", fmtKw(peakOf(S.grid)) + " kW"], ["数据点", ts.length + " 个"]]
+        : [
+            ["今日峰值", fmtKw(peakOf(pick.series)) + " kW"],
+            ["今日均值", fmtKw(avgOf(pick.series)) + " kW"],
+            ["今日区间", rangeOf(pick.series)],
+            ["数据点", ts.length + " 个"]
+        ];
+    var cellW = (W - 22) / 4;
+    for (var c = 0; c < stats.length; c++) {
+        var sx = 11 + cellW * c;
+        nodes.push({ text: stats[c][0], at: [sx, by + 236], size: 8, fill: MUTED });
+        nodes.push({ text: stats[c][1], at: [sx, by + 256], size: 12, weight: 700, fill: INK, max_width: cellW - 6 });
+    }
+    nodes.push({
+        text: "电池功率按功率平衡推算（未接 BMS）· 机温 " + Math.round(invT) + "℃ · 风扇 " + Math.round(fan) + "%",
+        at: [11, by + 279], size: 8, fill: FAINT, max_width: W - 22
+    });
 
     return {
         height: VIEW,
         nodes: [{
             clip: [0, 0, W, VIEW],
-            scroll: { axis: "y", content: Math.max(VIEW, BIG_Y + BIG_H) },
+            scroll: { axis: "y", content: Math.max(VIEW, by + BODY_H) },
             group: nodes
         }]
     };
+}
+
+function avgOf(series) {
+    if (!series.length) return 0;
+    var sum = 0;
+    for (var i = 0; i < series.length; i++) sum += n(series[i], 0);
+    return sum / series.length;
+}
+
+function rangeOf(series) {
+    var lo = null;
+    var hi = null;
+    for (var i = 0; i < series.length; i++) {
+        var v = n(series[i], 0);
+        if (lo === null || v < lo) lo = v;
+        if (hi === null || v > hi) hi = v;
+    }
+    if (lo === null) return "--";
+    return fmtKw(lo) + " ~ " + fmtKw(hi);
+}
+
+// 两个颜色按比例混（系统性能的 mix 简化版）
+function mix(c1, c2, k) {
+    var p = function (h) {
+        return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+    };
+    var a1 = p(c1);
+    var a2 = p(c2);
+    var out = "#";
+    for (var i = 0; i < 3; i++) {
+        var v = Math.round(a1[i] + (a2[i] - a1[i]) * k);
+        out += (v < 16 ? "0" : "") + v.toString(16).toUpperCase();
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------- 摘要
@@ -375,15 +472,18 @@ function summaryText(st) {
 
 function refresh(input) {
     var st = parseState(input.source);
+    var sel = (input.storage && input.storage.sel) || "pv";
     return {
         status: summaryText(st),
-        canvas: buildCanvas(st),
-        storage: { state: st }
+        canvas: buildCanvas(st, sel),
+        storage: { sel: sel, state: st }
     };
 }
 
 function action(input) {
-    // 只读页：点击只做一次重绘
     var st = parseState(input.source) || ((input.storage && input.storage.state) || null);
-    return { status: summaryText(st), canvas: buildCanvas(st), storage: { state: st } };
+    var sel = (input.storage && input.storage.sel) || "pv";
+    var id = input.action && input.action.id;
+    if (id && id.indexOf("sel-") === 0) sel = id.slice(4);
+    return { status: summaryText(st), canvas: buildCanvas(st, sel), storage: { sel: sel, state: st } };
 }
