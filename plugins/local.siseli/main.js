@@ -238,6 +238,16 @@ function buildCanvas(st, sel) {
         soc: today.soc || []
     };
 
+    // 设备夜间偶发把「当日发电」清零，用曲线积分兜底，避免今日发电突然掉成 0
+    var dayCalc = 0;
+    var pairs = Math.min(ts.length, (S.pv || []).length);
+    for (var k = 1; k < pairs; k++) {
+        var dts = ts[k] - ts[k - 1];
+        if (dts <= 0 || dts > 900) dts = 300;
+        dayCalc += (n(S.pv[k], 0) + n(S.pv[k - 1], 0)) / 2 * dts / 3600;
+    }
+    if (day < 0.05 && dayCalc > 0.3) day = dayCalc;
+
     var metrics = [
         {
             key: "pv", name: "发电", color: C_PV, series: S.pv, cur: pvKw, text: fmtKw(pvKw),
@@ -308,19 +318,22 @@ function buildCanvas(st, sel) {
         nodes.push({ id: "tab-" + mt.key, rect: [tx, 0, tabW, TAB_H], r: 9, fill: "#FFFFFF06", hit: { action: "sel-" + mt.key } });
     }
 
-    // ---- 详情：不套卡片，直接落在页面底色上，只用一条 GRID 竖线分左右（照系统性能）
+    // ---- 详情：左右两栏，只用一条 GRID 竖线分隔（照系统性能），不再有横向分隔线
     var by = BODY_Y;
     var color = pick.key === "all" ? C_PV : pick.color;
-    nodes.push({ line: [151, by + 30, 151, by + 212], stroke: GRID, width: 0.8 });
-    nodes.push({ circle: [12, by + 15, 2.4], fill: color });
-    nodes.push({ text: pick.name + "功率", at: [19, by + 18], size: 10, fill: MUTED });
+    nodes.push({ line: [100, by + 22, 100, by + 226], stroke: GRID, width: 0.8 });
+    nodes.push({ circle: [2, by + 15, 2.4], fill: color });
+    nodes.push({ text: pick.name + "功率", at: [9, by + 18], size: 10, fill: MUTED });
     nodes.push({
-        text: (clock ? clock + " · " : "") + "今日 24 小时", at: [W - 10, by + 18],
+        text: (clock ? clock + " · " : "") + "今日 24 小时", at: [W - 2, by + 18],
         size: 8.5, align: "right", fill: stale ? HOT : FAINT
     });
 
-    // 左列：大读数 + 环形占比
-    var heroText = pick.key === "all" ? "四条" : pick.big;
+    // 左列：环形占比放到最上面，下面是大读数与明细
+    var badge = pick.key === "pv" ? (pvKw > 0.01 ? "发电中" : "夜间")
+        : pick.key === "batt" ? (Math.abs(battKw) < 0.05 ? "待机" : (battKw > 0 ? "放电中" : "充电中"))
+            : pick.key === "grid" ? (gridKw < -0.005 ? "取电中" : (gridKw > 0.005 ? "送电中" : "不取不送"))
+                : "带载";
     if (pick.key === "all") {
         var legend = [
             ["发电", C_PV, fmtKw(pvKw)],
@@ -329,26 +342,16 @@ function buildCanvas(st, sel) {
             ["负载", C_LOAD, fmtKw(loadKw)]
         ];
         for (var g = 0; g < legend.length; g++) {
-            var ry = by + 48 + g * 26;
-            nodes.push({ circle: [14, ry - 4, 2.4], fill: legend[g][1] });
-            nodes.push({ text: legend[g][0], at: [21, ry], size: 9.5, fill: MUTED });
-            nodes.push({ text: legend[g][2], at: [86, ry], size: 9.5, weight: 700, align: "right", fill: INK });
+            var ry = by + 44 + g * 30;
+            nodes.push({ circle: [8, ry - 4, 2.4], fill: legend[g][1] });
+            nodes.push({ text: legend[g][0], at: [15, ry], size: 9, fill: MUTED });
+            nodes.push({ text: legend[g][2], at: [96, ry], size: 9.5, weight: 700, align: "right", fill: INK });
         }
+        nodes.push({ text: "四条曲线同轴", at: [2, by + 190], size: 8, fill: FAINT });
     } else {
-        nodes.push({ text: "当前", at: [11, by + 44], size: 8.5, fill: FAINT });
-        var heroW = estimate(heroText, 26, 700);
-        nodes.push({ text: heroText, at: [11, by + 74], size: 26, weight: 700, fill: INK });
-        if (pick.unit) nodes.push({ text: pick.unit, at: [11 + heroW + 5, by + 74], size: 9.5, fill: MUTED });
-        nodes.push({ text: pick.sub, at: [11, by + 92], size: 9.5, fill: pick.key === "batt" && low ? HOT : MUTED, max_width: 128 });
-        for (var r = 0; r < pick.rows.length; r++) {
-            var rowY = by + 118 + r * 18;
-            nodes.push({ text: pick.rows[r][0], at: [11, rowY], size: 9, fill: MUTED });
-            nodes.push({ text: pick.rows[r][1], at: [140, rowY], size: 9, weight: 700, align: "right", fill: INK });
-        }
-        // 环形占比：从正上方顺时针，两端圆头
-        var cx = 70;
-        var cy = by + 178;
-        var rad = 31;
+        var cx = 27;
+        var cy = by + 50;
+        var rad = 23;
         nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: 360 }, stroke: a(color, 0.12), width: 5 });
         var pv01 = clamp(Math.abs(pick.pct), 0, 1);
         if (pv01 > 0.01) {
@@ -356,14 +359,26 @@ function buildCanvas(st, sel) {
             nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: color, width: 5, cap: "round" });
             nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: a(mix(color, "#FFFFFF", 0.45), 0.55), width: 1.5, cap: "round" });
         }
-        nodes.push({ text: Math.round(pv01 * 100) + "%", at: [cx, cy + 6], size: 17, weight: 700, align: "center", fill: INK });
-        nodes.push({ text: pick.key === "batt" ? "SOC" : "占额定", at: [cx, cy + 19], size: 8.5, align: "center", fill: FAINT });
+        nodes.push({ text: Math.round(pv01 * 100) + "%", at: [cx, cy + 4], size: 12, weight: 700, align: "center", fill: INK });
+        nodes.push({ text: pick.key === "batt" ? "SOC" : "占额定", at: [cx, cy + 34], size: 7, align: "center", fill: FAINT });
+
+        nodes.push({ text: "当前", at: [2, by + 100], size: 8, fill: FAINT });
+        var heroText = pick.big;
+        nodes.push({ text: heroText, at: [2, by + 122], size: 18, weight: 700, fill: INK });
+        var heroW = estimate(heroText, 18, 700);
+        if (pick.unit) nodes.push({ text: pick.unit, at: [2 + heroW + 3, by + 122], size: 8.5, fill: MUTED });
+        nodes.push({ text: badge, at: [2, by + 136], size: 8, fill: pick.key === "batt" && low ? HOT : MUTED });
+        for (var r = 0; r < pick.rows.length; r++) {
+            var rowY = by + 158 + r * 19;
+            nodes.push({ text: pick.rows[r][0], at: [2, rowY], size: 8, fill: MUTED });
+            nodes.push({ text: pick.rows[r][1], at: [96, rowY], size: 8.5, weight: 700, align: "right", fill: INK });
+        }
     }
 
-    // 右列：当天 24 小时主曲线
-    var px = 152;
-    var plotW = W - px - 12;
-    var plot = [px, by + 40, plotW, 150];
+    // 右列：当天 24 小时主曲线，占版面七成多
+    var px = 108;
+    var plotW = W - px - 4;
+    var plot = [px, by + 30, plotW, 178];
     var mid = plot[1] + plot[3] / 2;
 
     // 竖向时刻线 0/6/12/18/24：用系统性能的分隔色，不用白线
@@ -395,10 +410,9 @@ function buildCanvas(st, sel) {
     }
     if (lastDot) nodes.push({ circle: [lastDot[0][0], lastDot[0][1], 2.2], fill: lastDot[1] });
 
-    nodes.push({ text: (pick.symmetric ? "±" : "") + maxAbs.toFixed(1) + " kW", at: [px, by + 34], size: 8, fill: FAINT });
+    nodes.push({ text: (pick.symmetric ? "±" : "") + maxAbs.toFixed(1) + " kW", at: [px, by + 24], size: 8, fill: FAINT });
 
-    // ---- 底部一行：峰值 / 均值 / 当前 / 时刻
-    nodes.push({ line: [11, by + 214, W - 11, by + 214], stroke: GRID, width: 0.8 });
+    // ---- 曲线下方：峰值 / 均值 / 区间 / 数据点，跟着曲线走，不再横跨整幅
     var stats = pick.key === "all"
         ? [["负载峰值", fmtKw(peakOf(S.load)) + " kW"], ["发电峰值", fmtKw(peakOf(S.pv)) + " kW"], ["取电峰值", fmtKw(peakOf(S.grid)) + " kW"], ["数据点", ts.length + " 个"]]
         : [
@@ -407,16 +421,12 @@ function buildCanvas(st, sel) {
             ["今日区间", rangeOf(pick.series)],
             ["数据点", ts.length + " 个"]
         ];
-    var cellW = (W - 22) / 4;
+    var cellW = plotW / 4;
     for (var c = 0; c < stats.length; c++) {
-        var sx = 11 + cellW * c;
-        nodes.push({ text: stats[c][0], at: [sx, by + 236], size: 8.5, fill: MUTED });
-        nodes.push({ text: stats[c][1], at: [sx, by + 256], size: 12, weight: 700, fill: INK, max_width: cellW - 6 });
+        var sx = px + cellW * c;
+        nodes.push({ text: stats[c][0], at: [sx, by + 252], size: 8, fill: MUTED });
+        nodes.push({ text: stats[c][1], at: [sx, by + 271], size: 10.5, weight: 700, fill: INK, max_width: cellW - 3 });
     }
-    nodes.push({
-        text: "电池功率按功率平衡推算（未接 BMS）· 机温 " + Math.round(invT) + "℃ · 风扇 " + Math.round(fan) + "%",
-        at: [11, by + 279], size: 8, fill: FAINT, max_width: W - 22
-    });
 
     // 临时探针：左上统计区一块透明热区，用来分辨"第 5 个热区不注册"还是"右侧区域点不到"
     return {
