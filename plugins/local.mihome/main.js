@@ -10,6 +10,7 @@ var GAP = 8;
 // 卡片高度按 MiHomeHub 的手感放大：整卡都是按钮，手指落上去就算点中。
 var TILE_H = 74;
 var LAMP_H = 110;
+var GROUP_H = 96;
 var EASE = { ms: 200, ease: "spring" };
 // 呼吸按钮的填充：250ms 刷新一次，用 240ms 线性插值把两次刷新之间接上，肉眼看到的是连续移动。
 var GLIDE = { ms: 240, ease: "linear" };
@@ -467,20 +468,22 @@ function deviceArea(items, y, nodes) {
     var rowWidth = WIDTH - PAD * 2;
     var cursor = PAD;
     var top = y;
-    var bottom = y;
+    var rowBottom = y;
 
+    // 同一行里卡片高度不一样（台灯 110、双控 74），行底要取这一行里最高那张的底边，
+    // 否则后放的矮卡会把行底拉回去，下一行就压到高卡身上。
     function place(cells, height, draw) {
         var w = cells === 2 ? CELL * 2 + GAP : CELL;
         if (cursor !== PAD && cursor + w > PAD + rowWidth + 0.5) {
             cursor = PAD;
-            top = bottom + GAP;
+            top = rowBottom + GAP;
         }
         draw(cursor, top, w, height);
-        bottom = top + height;
+        if (top + height > rowBottom) rowBottom = top + height;
         cursor += w + GAP;
         if (cursor > PAD + rowWidth - 0.5) {
             cursor = PAD;
-            top = bottom + GAP;
+            top = rowBottom + GAP;
         }
     }
 
@@ -491,14 +494,14 @@ function deviceArea(items, y, nodes) {
         place(1, TILE_H, function (x, t, w, h) { gangCard(gang.device, gang.index, x, t, w, h, nodes); });
     }
     if (group) {
-        place(2, TILE_H, function (x, t, w, h) { groupCard(group.device, group.index, x, t, w, h, nodes); });
+        place(2, GROUP_H, function (x, t, w, h) { groupCard(group.device, group.index, x, t, w, h, nodes); });
     }
     for (var s = 0; s < singles.length; s++) {
         (function (item) {
             place(1, TILE_H, function (x, t, w, h) { tile(item.device, item.index, x, t, w, h, nodes); });
         })(singles[s]);
     }
-    return bottom + GAP;
+    return rowBottom + GAP;
 }
 
 // 灯组：整组开关、整组亮度，再加一个「呼吸」——电脑正在放的音乐有多响，亮度就跟着起伏。
@@ -521,13 +524,15 @@ function groupCard(device, idx, x, y, w, h, nodes) {
     nodes.push({ id: "gpn" + idx, circle: [on && online ? x + w - 27 : x + w - 49, y + 23, 8],
         fill: "$bg", animate: EASE });
 
+    var railX = x + 16;
+    var railW = w - 32;
     nodes.push({
-        id: "lb" + idx, rect: [x + 16, y + 40, w - 16 - 90, 26], r: 13,
+        id: "lb" + idx, rect: [railX, y + 38, railW, 22], r: 11,
         fill: "#00000000", slide: true, value: clamp(pct / 100, 0, 1),
         hit: { action: "lb" + idx }
     });
 
-    // 「呼吸」按钮：底色当轨道，上面一层（abf）从左往右长，长度就是灯此刻的亮度。
+    // 「呼吸」按条：底色当轨道，上面一层（abf）从左往右长，长度就是灯此刻的亮度。
     // 呼吸开着时按桥的同一套算法（灵敏度、噪声门、最暗）把平滑电平换算成亮度百分比，
     // 关着时直接用设备亮度；1 秒采一次，中间由 GLIDE 线性插值，看到的是连续移动。
     var level;
@@ -540,19 +545,20 @@ function groupCard(device, idx, x, y, w, h, nodes) {
     } else {
         level = clamp(pct / 100, 0, 1);
     }
-    var btnX = x + w - 16 - 74;
-    var btnY = y + 40;
-    var btnW = 74;
-    var btnH = 26;
-    var fillW = Math.max(btnW * level, 0.01);
-    nodes.push({ id: "abr" + idx, rect: [btnX, btnY, btnW, btnH], r: 13,
+    // 拉通整张卡，高度比原来细三分之一。
+    var abrX = railX;
+    var abrY = y + 64;
+    var abrW = railW;
+    var abrH = 17;
+    var fillW = Math.max(abrW * level, 0.01);
+    nodes.push({ id: "abr" + idx, rect: [abrX, abrY, abrW, abrH], r: abrH / 2,
         fill: "$track", animate: EASE,
         hit: { action: "au" + idx } });
-    nodes.push({ id: "abf" + idx, rect: [btnX, btnY, fillW, btnH],
-        r: Math.min(13, fillW / 2), fill: "$accent", animate: GLIDE,
+    nodes.push({ id: "abf" + idx, rect: [abrX, abrY, fillW, abrH],
+        r: Math.min(abrH / 2, fillW / 2), fill: "$accent", animate: GLIDE,
         glow: audio ? true : undefined,
         hit: { action: "au" + idx } });
-    nodes.push({ text: "呼吸", at: [btnX + btnW / 2, btnY + 17], size: 10, weight: audio ? 600 : 500,
+    nodes.push({ text: "呼吸", at: [abrX + abrW / 2, abrY + 12], size: 9, weight: audio ? 600 : 500,
         align: "center", color: fillW > 44 ? "$bg" : (audio ? "$text" : "$muted"),
         animate: GLIDE });
 }
