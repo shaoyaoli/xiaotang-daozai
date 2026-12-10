@@ -299,11 +299,10 @@ impl InputState {
         }
         let mut pressed: Option<NodeKey> = None;
         for region in &regions {
-            let Some(action) = region
-                .hit
-                // 滑块不受动作是否可提交影响：拖动本身要继续跟手，写入由上层决定收不收。
-                .filter(|hit| input.options.allow_action || region.slide || !matches!(hit, Hit::Action(_)))
-            else {
+            // 动作永远注册成可点：能不能立刻提交由上层队列决定（提交不了就排队）。
+            // 之前这里跟着 allow_action 一起关掉，正好落在“插件正在跑、写入正在飞”的那几百毫秒里，
+            // 于是连按下反馈都没有，手感就是“时灵时不灵、怎么点都没反应”。
+            let Some(action) = region.hit.as_ref() else {
                 continue;
             };
             let rect = region.bounds.intersect(region.clip.rect);
@@ -383,7 +382,7 @@ impl InputState {
             let keyboard_selection = details.is_some() && response.has_focus()
                 && !response.clicked_by(egui::PointerButton::Primary);
             if response.clicked() && (keyboard_selection || pointer.is_none() || under_pointer(&region)) {
-                result.hit = Some(action.clone());
+                result.hit = Some((*action).clone());
             }
         }
         self.slides.retain(|id, _| {

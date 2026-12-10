@@ -7,7 +7,9 @@ var PAD = 10;
 var INNER = 18;
 var CELL = 117;
 var GAP = 8;
-var TILE_H = 60;
+// 卡片高度按 MiHomeHub 的手感放大：整卡都是按钮，手指落上去就算点中。
+var TILE_H = 74;
+var LAMP_H = 110;
 var EASE = { ms: 200, ease: "spring" };
 // 呼吸按钮的填充：250ms 刷新一次，用 240ms 线性插值把两次刷新之间接上，肉眼看到的是连续移动。
 var GLIDE = { ms: 240, ease: "linear" };
@@ -259,10 +261,13 @@ function buildCanvas(st, meta, now) {
     AUDIO_STATE = st.audio || { on: false, did: "" };
 
     var used = {};
-    if (strip) {
-        y = stripPanel(strip, y, nodes);
-        used[strip.did] = true;
-    }
+    if (strip) used[strip.did] = true;
+
+    // 首屏先给设备和状态（MiHomeHub 的顺序：房间里的设备在最上面），灯带细节卡放最后。
+    var heater = st.heater && st.heater.online && st.heater.target_temperature !== null &&
+        st.heater.target_temperature !== undefined ? st.heater : null;
+    if (heater) y = heaterCard(heater, y, nodes);
+
     var ac = null;
     for (var i = 0; i < devices.length; i++) {
         if (devices[i].kind === "ac" && devices[i].online) { ac = devices[i]; break; }
@@ -272,21 +277,14 @@ function buildCanvas(st, meta, now) {
         used[ac.did] = true;
     }
 
-    var heater = st.heater && st.heater.online && st.heater.target_temperature !== null &&
-        st.heater.target_temperature !== undefined ? st.heater : null;
-    if (heater) y = heaterCard(heater, y, nodes);
-
     var rest = [];
     for (var j = 0; j < devices.length; j++) {
         if (!used[devices[j].did]) rest.push({ device: devices[j], index: j });
     }
-    rest.sort(function (a, b) {
-        var ra = tileRank(a.device);
-        var rb = tileRank(b.device);
-        if (ra !== rb) return ra - rb;
-        return a.index - b.index;
-    });
+    // 不再按开关状态重排：卡片位置一变，手指就点到别的设备上，手感是“点错、点不动”。
     y = deviceArea(rest, y, nodes);
+
+    if (strip) y = stripPanel(strip, y, nodes);
 
     return {
         height: VIEW,
@@ -303,27 +301,28 @@ function sceneGrid(st, meta, now, y, nodes) {
     if (!scenes.length) return y;
     var w = 86;
     var step = 93;
+    var chipH = 30;
     var flash = meta && meta.scene;
     var live = flash && now - flash.t < FLASH_MS;
     for (var i = 0; i < scenes.length && i < 8; i++) {
         var scene = scenes[i];
         var x = PAD + (i % 4) * step;
-        var top = y + Math.floor(i / 4) * 31;
+        var top = y + Math.floor(i / 4) * 35;
         var hitNow = !!live && flash.id === scene.id;
         nodes.push({
-            id: "sc" + i, rect: [x, top, w, 26], r: 13,
+            id: "sc" + i, rect: [x, top, w, chipH], r: 15,
             fill: hitNow ? "$accent" : "$card", animate: { ms: 180, ease: "spring" },
             glow: hitNow ? true : undefined, hover: { lift: 1 },
             hit: { action: "s_" + scene.id }
         });
         nodes.push({
-            text: scene.name || "场景", at: [x + w / 2, top + 17], size: 11,
+            text: scene.name || "场景", at: [x + w / 2, top + 20], size: 11,
             align: "center", weight: hitNow ? 600 : 400,
             color: hitNow ? "$bg" : "$muted", max_width: w - 10
         });
     }
     var rows = Math.ceil(Math.min(scenes.length, 8) / 4);
-    return y + rows * 26 + (rows - 1) * 5 + 12;
+    return y + rows * chipH + (rows - 1) * 5 + 12;
 }
 
 // 灯带：亮度、颜色、9 档效果、声光律动与灵敏度，全部是灯带真实支持的参数。
@@ -402,7 +401,7 @@ function colorDistance(a, b) {
 }
 
 function acCard(device, y, nodes) {
-    var h = 68;
+    var h = TILE_H;
     var x = PAD;
     var w = WIDTH - PAD * 2;
     var on = isOn(device);
@@ -411,19 +410,20 @@ function acCard(device, y, nodes) {
 
     nodes.push({ id: "ac", rect: [x, y, w, h], r: 22, fill: "$card", animate: EASE });
     if (on) nodes.push({ id: "act", rect: [x, y, w, h], r: 22, fill: "$accent", opacity: 0.14, animate: EASE });
-    nodes.push({ text: device.name || "空调", at: [x + INNER, y + 22], size: 11, color: "$muted", max_width: 130 });
-    nodes.push({ text: Math.round(temp) + "°", at: [x + INNER, y + 52], size: 24, weight: 600,
+    nodes.push({ text: device.name || "空调", at: [x + INNER, y + 24], size: 12, color: "$muted", max_width: 120 });
+    nodes.push({ text: on ? "开着" : "关着", at: [x + INNER + 58, y + 24], size: 10, color: "$dim" });
+    nodes.push({ text: Math.round(temp) + "°", at: [x + INNER, y + 58], size: 26, weight: 600,
         color: on ? "$text" : "$dim" });
 
-    circleButton(nodes, "acdn", x + 268, y + 34, "−", "$track", "$text", { action: "k2" });
-    circleButton(nodes, "acup", x + 304, y + 34, "＋", "$track", "$text", { action: "k3" });
-    powerCircle(nodes, "acpw", x + 344, y + 34, on, { action: "k1" });
+    wideButton(nodes, "acdn", x + 183, y + 20, "−", { action: "k2" });
+    wideButton(nodes, "acup", x + 235, y + 20, "＋", { action: "k3" });
+    powerCircle(nodes, "acpw", x + 313, y + 37, on, { action: "k1" });
     return y + h + 12;
 }
 
 // 热水器（美的，走局域网 6444）：目标水温可加减，右侧开关机。
 function heaterCard(h, y, nodes) {
-    var hgt = 68;
+    var hgt = TILE_H;
     var x = PAD;
     var w = WIDTH - PAD * 2;
     var on = !!h.power;
@@ -432,25 +432,25 @@ function heaterCard(h, y, nodes) {
 
     nodes.push({ id: "ht", rect: [x, y, w, hgt], r: 22, fill: "$card", animate: EASE });
     if (on) nodes.push({ id: "hgl", rect: [x, y, w, hgt], r: 22, fill: "$accent", opacity: 0.14, animate: EASE });
-    nodes.push({ text: h.name || "热水器", at: [x + INNER, y + 22], size: 11, color: "$muted", max_width: 90 });
-    nodes.push({ text: Math.round(target) + "°", at: [x + INNER, y + 52], size: 24, weight: 600,
+    nodes.push({ text: h.name || "热水器", at: [x + INNER, y + 24], size: 12, color: "$muted", max_width: 120 });
+    nodes.push({ text: Math.round(target) + "°", at: [x + INNER, y + 58], size: 26, weight: 600,
         color: on ? "$text" : "$dim" });
 
     var note = nowTemp === null || nowTemp === undefined ? "" : "现 " + Math.round(nowTemp) + "°";
     if (h.heating) note += (note ? " · " : "") + "加热中";
     else if (h.keep_warm) note += (note ? " · " : "") + "保温";
     if (note) {
-        nodes.push({ text: note, at: [x + INNER + 56, y + 54], size: 11,
-            color: h.heating ? "$text" : "$muted", max_width: 150 });
+        nodes.push({ text: note, at: [x + INNER + 52, y + 58], size: 10,
+            color: h.heating ? "$text" : "$muted", max_width: 96 });
     }
 
-    circleButton(nodes, "hdn", x + 268, y + 34, "−", "$track", "$text", { action: "hdn" });
-    circleButton(nodes, "hup", x + 304, y + 34, "＋", "$track", "$text", { action: "hup" });
-    powerCircle(nodes, "hpw", x + 344, y + 34, on, { action: "hp" });
+    wideButton(nodes, "hdn", x + 183, y + 20, "−", { action: "hdn" });
+    wideButton(nodes, "hup", x + 235, y + 20, "＋", { action: "hup" });
+    powerCircle(nodes, "hpw", x + 313, y + 37, on, { action: "hp" });
     return y + hgt + 12;
 }
 
-// 第一排：台灯占两格、双控一格；灯组也占两格（开关＋亮度＋音频呼吸）。
+// 设备区：MiHomeHub 那样的固定栅格——位置只由设备本身决定，开关状态变化不挪位。
 function deviceArea(items, y, nodes) {
     var lamp = null;
     var gang = null;
@@ -469,36 +469,36 @@ function deviceArea(items, y, nodes) {
     var top = y;
     var bottom = y;
 
-    function place(cells, draw) {
+    function place(cells, height, draw) {
         var w = cells === 2 ? CELL * 2 + GAP : CELL;
         if (cursor !== PAD && cursor + w > PAD + rowWidth + 0.5) {
             cursor = PAD;
-            top = bottom + 6;
+            top = bottom + GAP;
         }
-        draw(cursor, top, w);
-        bottom = top + TILE_H;
+        draw(cursor, top, w, height);
+        bottom = top + height;
         cursor += w + GAP;
         if (cursor > PAD + rowWidth - 0.5) {
             cursor = PAD;
-            top = bottom + 6;
+            top = bottom + GAP;
         }
     }
 
     if (lamp) {
-        place(2, function (x, t, w) { lampCard(lamp.device, lamp.index, x, t, w, TILE_H, nodes); });
+        place(2, LAMP_H, function (x, t, w, h) { lampCard(lamp.device, lamp.index, x, t, w, h, nodes); });
     }
     if (gang) {
-        place(1, function (x, t, w) { gangCard(gang.device, gang.index, x, t, w, TILE_H, nodes); });
+        place(1, TILE_H, function (x, t, w, h) { gangCard(gang.device, gang.index, x, t, w, h, nodes); });
     }
     if (group) {
-        place(2, function (x, t, w) { groupCard(group.device, group.index, x, t, w, TILE_H, nodes); });
+        place(2, TILE_H, function (x, t, w, h) { groupCard(group.device, group.index, x, t, w, h, nodes); });
     }
     for (var s = 0; s < singles.length; s++) {
         (function (item) {
-            place(1, function (x, t, w) { tile(item.device, item.index, x, t, w, TILE_H, nodes); });
+            place(1, TILE_H, function (x, t, w, h) { tile(item.device, item.index, x, t, w, h, nodes); });
         })(singles[s]);
     }
-    return bottom + 6;
+    return bottom + GAP;
 }
 
 // 灯组：整组开关、整组亮度，再加一个「呼吸」——电脑正在放的音乐有多响，亮度就跟着起伏。
@@ -509,22 +509,22 @@ function groupCard(device, idx, x, y, w, h, nodes) {
     var audio = audioTargetOf(device);
 
     nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 18, fill: "$card", animate: EASE,
-        opacity: online ? 1 : 0.55 });
+        opacity: online ? 1 : 0.55, hover: { lift: 1.5 }, hit: { action: "gp" + idx } });
     if (on && online) nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 18, fill: "$accent", opacity: 0.14, animate: EASE });
-    nodes.push({ text: device.name || "灯组", at: [x + 14, y + 17], size: 11, weight: 500,
-        color: on && online ? "$text" : "$muted", max_width: w - 92 });
-    nodes.push({ text: pct + "%", at: [x + w - 52, y + 17], size: 9, align: "right", color: "$dim" });
+    nodes.push({ text: device.name || "灯组", at: [x + 16, y + 25], size: 12, weight: 500,
+        color: on && online ? "$text" : "$muted", max_width: w - 100 });
+    nodes.push({ text: pct + "%", at: [x + w - 68, y + 25], size: 10, align: "right", color: "$dim" });
 
-    nodes.push({ id: "gpw" + idx, rect: [x + w - 40, y + 4, 30, 16], r: 8,
+    nodes.push({ id: "gpw" + idx, rect: [x + w - 60, y + 12, 44, 22], r: 11,
         fill: on && online ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
-        hit: online ? { action: "gp" + idx } : undefined });
-    nodes.push({ id: "gpn" + idx, circle: [on && online ? x + w - 18 : x + w - 32, y + 12, 6],
+        hit: { action: "gp" + idx } });
+    nodes.push({ id: "gpn" + idx, circle: [on && online ? x + w - 27 : x + w - 49, y + 23, 8],
         fill: "$bg", animate: EASE });
 
     nodes.push({
-        id: "lb" + idx, rect: [x + 14, y + 22, w - 28, 18], r: 9,
+        id: "lb" + idx, rect: [x + 16, y + 40, w - 16 - 90, 26], r: 13,
         fill: "#00000000", slide: true, value: clamp(pct / 100, 0, 1),
-        hit: online ? { action: "lb" + idx } : undefined
+        hit: { action: "lb" + idx }
     });
 
     // 「呼吸」按钮：底色当轨道，上面一层（abf）从左往右长，长度就是灯此刻的亮度。
@@ -540,21 +540,24 @@ function groupCard(device, idx, x, y, w, h, nodes) {
     } else {
         level = clamp(pct / 100, 0, 1);
     }
+    var btnX = x + w - 16 - 74;
+    var btnY = y + 40;
     var btnW = 74;
+    var btnH = 26;
     var fillW = Math.max(btnW * level, 0.01);
-    nodes.push({ id: "abr" + idx, rect: [x + 14, y + 41, btnW, 17], r: 9,
+    nodes.push({ id: "abr" + idx, rect: [btnX, btnY, btnW, btnH], r: 13,
         fill: "$track", animate: EASE,
-        hit: online ? { action: "au" + idx } : undefined });
-    nodes.push({ id: "abf" + idx, rect: [x + 14, y + 41, fillW, 17],
-        r: Math.min(9, fillW / 2), fill: "$accent", animate: GLIDE,
+        hit: { action: "au" + idx } });
+    nodes.push({ id: "abf" + idx, rect: [btnX, btnY, fillW, btnH],
+        r: Math.min(13, fillW / 2), fill: "$accent", animate: GLIDE,
         glow: audio ? true : undefined,
-        hit: online ? { action: "au" + idx } : undefined });
-    nodes.push({ text: "呼吸", at: [x + 14 + btnW / 2, y + 53], size: 9, weight: audio ? 600 : 500,
+        hit: { action: "au" + idx } });
+    nodes.push({ text: "呼吸", at: [btnX + btnW / 2, btnY + 17], size: 10, weight: audio ? 600 : 500,
         align: "center", color: fillW > 44 ? "$bg" : (audio ? "$text" : "$muted"),
         animate: GLIDE });
 }
 
-// 台灯：亮度 + 色温两条滑块，右侧标实时值。
+// 台灯：亮度 + 色温两条滑块，值直接写在滑轨上。
 function lampCard(device, idx, x, y, w, h, nodes) {
     var online = device.online !== false;
     var on = isOn(device);
@@ -563,29 +566,36 @@ function lampCard(device, idx, x, y, w, h, nodes) {
     var ratio = clamp((temp - TEMP_MIN) / (TEMP_MAX - TEMP_MIN), 0, 1);
 
     nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 18, fill: "$card",
-        animate: EASE, opacity: online ? 1 : 0.55 });
+        animate: EASE, opacity: online ? 1 : 0.55, hover: { lift: 1.5 },
+        hit: { action: "t" + idx } });
     if (on && online) nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 18, fill: "$accent", opacity: 0.14, animate: EASE });
-    nodes.push({ text: device.name || "台灯", at: [x + 14, y + 17], size: 11, weight: 500,
-        color: on && online ? "$text" : "$muted", max_width: w - 60 });
+    nodes.push({ text: device.name || "台灯", at: [x + 16, y + 25], size: 12, weight: 500,
+        color: on && online ? "$text" : "$muted", max_width: w - 100 });
 
-    nodes.push({ text: "亮度", at: [x + 14, y + 38], size: 9, color: "$dim" });
-    nodes.push({ text: pct + "%", at: [x + w - 14, y + 38], size: 9, align: "right", color: "$muted" });
+    nodes.push({ id: "sw" + idx, rect: [x + w - 60, y + 12, 44, 22], r: 11,
+        fill: on && online ? "$accent" : "$track", animate: EASE, hit: { action: "t" + idx } });
+    nodes.push({ id: "kn" + idx, circle: [on && online ? x + w - 27 : x + w - 49, y + 23, 8],
+        fill: "$bg", animate: EASE });
+
+    var railW = w - 100;
+    nodes.push({ text: "亮度", at: [x + 16, y + 56], size: 10, color: "$dim" });
+    nodes.push({ text: pct + "%", at: [x + w - 14, y + 56], size: 10, align: "right", color: "$muted" });
     nodes.push({
-        id: "tb" + idx, rect: [x + 52, y + 22, w - 52 - 44, 20], r: 10,
+        id: "tb" + idx, rect: [x + 50, y + 40, railW, 26], r: 13,
         fill: "#00000000", slide: true, value: clamp(pct / 100, 0, 1),
-        hit: online ? { action: "b2" } : undefined
+        hit: { action: "b2" }
     });
 
-    nodes.push({ text: "色温", at: [x + 14, y + 54], size: 9, color: "$dim" });
-    nodes.push({ text: temp + "K", at: [x + w - 14, y + 54], size: 9, align: "right", color: "$muted" });
+    nodes.push({ text: "色温", at: [x + 16, y + 88], size: 10, color: "$dim" });
+    nodes.push({ text: temp + "K", at: [x + w - 14, y + 88], size: 10, align: "right", color: "$muted" });
     nodes.push({
-        id: "tt" + idx, rect: [x + 52, y + 38, w - 52 - 44, 20], r: 10,
+        id: "tt" + idx, rect: [x + 50, y + 72, railW, 26], r: 13,
         fill: "#00000000", slide: true, value: ratio,
-        hit: online ? { action: "c2" } : undefined
+        hit: { action: "c2" }
     });
 }
 
-// 双控开关：两条独立分路。
+// 双控开关：两条独立分路，点卡片空白处就是两路一起开关。
 function gangCard(device, idx, x, y, w, h, nodes) {
     var online = device.online !== false;
     var gangs = gangCount(device);
@@ -594,9 +604,9 @@ function gangCard(device, idx, x, y, w, h, nodes) {
         if (device.values && device.values[g === 0 ? "on" : "on_" + (g + 1)]) anyOn = true;
     }
     nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 18, fill: "$card", animate: EASE,
-        opacity: online ? 1 : 0.55 });
+        opacity: online ? 1 : 0.55, hover: { lift: 1.5 }, hit: { action: "ga" + idx } });
     if (anyOn && online) nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 18, fill: "$accent", opacity: 0.14, animate: EASE });
-    nodes.push({ text: device.name || "开关", at: [x + 14, y + 18], size: 11, weight: 500,
+    nodes.push({ text: device.name || "开关", at: [x + 14, y + 25], size: 12, weight: 500,
         color: anyOn && online ? "$text" : "$muted", max_width: w - 28 });
 
     var pw = Math.floor((w - 28 - 8 * (gangs - 1)) / gangs);
@@ -605,11 +615,11 @@ function gangCard(device, idx, x, y, w, h, nodes) {
         var gOn = !!(device.values && device.values[alias]);
         var bx = x + 14 + k * (pw + 8);
         nodes.push({
-            id: "g" + idx + k, rect: [bx, y + 30, pw, 20], r: 10,
+            id: "g" + idx + k, rect: [bx, y + h - 36, pw, 26], r: 13,
             fill: gOn && online ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
-            hit: online ? { action: "g" + idx + (k === 0 ? "a" : "b") } : undefined
+            hit: { action: "g" + idx + (k === 0 ? "a" : "b") }
         });
-        nodes.push({ text: k === 0 ? "一路" : "二路", at: [bx + pw / 2, y + 44], size: 9,
+        nodes.push({ text: k === 0 ? "一路" : "二路", at: [bx + pw / 2, y + h - 18], size: 10,
             align: "center", color: gOn && online ? "$bg" : "$dim" });
     }
 }
@@ -617,40 +627,57 @@ function gangCard(device, idx, x, y, w, h, nodes) {
 function tile(device, idx, x, y, w, h, nodes) {
     var online = device.online !== false;
     var anyOn = isOn(device);
+    var pct = brightnessOf(device);
 
+    // 整卡就是按钮：点卡片任何位置都算点中，离线也照样有按下反馈。
     nodes.push({ id: "t" + idx, rect: [x, y, w, h], r: 18, fill: "$card", animate: EASE,
-        opacity: online ? 1 : 0.55, hover: { lift: 1.5 },
-        hit: online ? { action: "t" + idx } : undefined });
+        opacity: online ? 1 : 0.55, hover: { lift: 1.5, hint: online ? undefined : "设备离线" },
+        hit: { action: "t" + idx } });
     if (anyOn && online) nodes.push({ id: "u" + idx, rect: [x, y, w, h], r: 18, fill: "$accent", opacity: 0.16, animate: EASE });
-    nodes.push({ text: device.name || "设备", at: [x + 12, y + 20], size: 11, weight: 500,
-        color: anyOn && online ? "$text" : "$muted", max_width: w - 52 });
+    nodes.push({ text: device.name || "设备", at: [x + 14, y + 25], size: 12, weight: 500,
+        color: anyOn && online ? "$text" : "$muted", max_width: w - 28 });
 
-    var sx = x + w - 44;
-    var sy = y + 32;
-    nodes.push({ id: "sw" + idx, rect: [sx, sy, 32, 20], r: 10,
-        fill: anyOn && online ? "$accent" : "$track", animate: EASE });
-    nodes.push({ id: "kn" + idx, circle: [anyOn && online ? sx + 22 : sx + 10, sy + 10, 7],
+    var note = "关";
+    if (!online) note = "离线";
+    else if (anyOn) note = hasCap(device, "brightness") ? "开 " + pct + "%" : "开着";
+    nodes.push({ text: note, at: [x + 14, y + 46], size: 10,
+        color: online && anyOn ? "$muted" : "$dim", max_width: w - 28 });
+
+    // 开关只是画出来的状态，点它和点整卡是同一个动作。
+    var sx = x + w - 58;
+    var sy = y + h - 32;
+    nodes.push({ id: "sw" + idx, rect: [sx, sy, 44, 22], r: 11,
+        fill: anyOn && online ? "$accent" : "$track", animate: EASE,
+        hit: { action: "t" + idx } });
+    nodes.push({ id: "kn" + idx, circle: [anyOn && online ? sx + 33 : sx + 11, sy + 11, 8],
         fill: "$bg", animate: EASE });
 }
 
 function powerPill(nodes, id, x, y, on, action) {
-    nodes.push({ id: id, rect: [x, y, 36, 20], r: 10,
+    nodes.push({ id: id, rect: [x, y, 44, 24], r: 12,
         fill: on ? "$accent" : "$track", animate: EASE, hover: { lift: 1 },
         hit: { action: action } });
-    nodes.push({ id: id + "n", circle: [on ? x + 26 : x + 10, y + 10, 7], fill: "$bg", animate: EASE });
+    nodes.push({ id: id + "n", circle: [on ? x + 32 : x + 12, y + 12, 8], fill: "$bg", animate: EASE });
 }
 
 function circleButton(nodes, id, cx, cy, glyph, fill, color, hit) {
-    nodes.push({ id: id, circle: [cx, cy, 13], fill: fill, animate: EASE, hover: { lift: 1 }, hit: hit });
-    nodes.push({ text: glyph, at: [cx, cy + 5], size: 14, weight: 500, align: "center", color: color });
+    nodes.push({ id: id, circle: [cx, cy, 16], fill: fill, animate: EASE, hover: { lift: 1 }, hit: hit });
+    nodes.push({ text: glyph, at: [cx, cy + 6], size: 16, weight: 500, align: "center", color: color });
+}
+
+// 加减用 46×34 的圆角块，比 26px 的小圆好点得多。
+function wideButton(nodes, id, x, y, glyph, hit) {
+    nodes.push({ id: id, rect: [x, y, 46, 34], r: 17, fill: "$track",
+        animate: EASE, hover: { lift: 1 }, hit: hit });
+    nodes.push({ text: glyph, at: [x + 23, y + 24], size: 17, weight: 500, align: "center", color: "$text" });
 }
 
 function powerCircle(nodes, id, cx, cy, on, hit) {
-    nodes.push({ id: id, circle: [cx, cy, 13], fill: on ? "$accent" : "$track",
+    nodes.push({ id: id, circle: [cx, cy, 16], fill: on ? "$accent" : "$track",
         animate: EASE, hover: { lift: 1 }, hit: hit, glow: on ? true : undefined });
     var color = on ? "$bg" : "$muted";
-    nodes.push({ circle: [cx, cy + 1, 4.6], fill: "#00000000", stroke: color, width: 1.5 });
-    nodes.push({ line: [cx, cy - 5.4, cx, cy - 0.4], stroke: color, width: 1.5, cap: "round" });
+    nodes.push({ circle: [cx, cy + 1, 5.4], fill: "#00000000", stroke: color, width: 1.6 });
+    nodes.push({ line: [cx, cy - 6.4, cx, cy - 0.4], stroke: color, width: 1.6, cap: "round" });
 }
 
 function setValue(st, did, alias, value) {
@@ -732,6 +759,8 @@ function action(input) {
     }
 
     function commit(device, changes, key) {
+        // 离线的设备点了不发请求，也不改本地状态：只是让这一下不至于白点。
+        if (device.online === false) return reply(input, st);
         for (var ck in changes) {
             if (Object.prototype.hasOwnProperty.call(changes, ck)) setValue(st, device.did, ck, changes[ck]);
         }
@@ -888,6 +917,22 @@ function action(input) {
     }
 
     // 通用开关 / 双控
+    // 点「一路/二路」以外的卡片空白处：两路一起开或一起关。
+    if (id.indexOf("ga") === 0) {
+        var gai = parseInt(id.slice(2), 10);
+        var gadev = devices[gai];
+        if (!gadev) return reply(input, st);
+        var gcount = gangCount(gadev);
+        var gany = false;
+        for (var gk = 0; gk < gcount; gk++) {
+            if (gadev.values && gadev.values[gk === 0 ? "on" : "on_" + (gk + 1)]) gany = true;
+        }
+        var gall = {};
+        for (var gk2 = 0; gk2 < gcount; gk2++) {
+            gall[gk2 === 0 ? "on" : "on_" + (gk2 + 1)] = !gany;
+        }
+        return commit(gadev, gall);
+    }
     if (id.charAt(0) === "g") {
         var lane = id.slice(-1);
         var gi = parseInt(id.slice(1, -1), 10);
