@@ -297,6 +297,7 @@ impl InputState {
                 result.animating = true;
             }
         }
+        let mut pressed: Option<NodeKey> = None;
         for region in &regions {
             let Some(action) = region
                 .hit
@@ -312,10 +313,13 @@ impl InputState {
             let details = region.hover.filter(|hover| !hover.details.is_empty());
             // 滑块的交互 id 不带 revision：写入回来时画面会换一版，
 // 带 revision 的话拖动状态每写一次就断一次，手感就是一卡一卡。
+            // 交互 id 不带 revision：插件每秒会换 4 版画面，带 revision 等于每秒换 4 次 id，
+            // 手指按下到松开只要跨过一次刷新，这一下点击就作废（表现为“点不动、要连点”）。
+            // 画面过期由 submit_action 里的 revision 校验兜底，不必靠 id 区分。
             let id = if region.slide {
                 c.ui.make_persistent_id(("canvas-slide", input.id, region.key.value()))
             } else {
-                input.id.with((input.options.revision, region.key))
+                c.ui.make_persistent_id(("canvas-hit", input.id, region.key.value()))
             };
             let sense = if region.slide {
                 egui::Sense::click_and_drag()
@@ -323,6 +327,10 @@ impl InputState {
                 egui::Sense::click()
             };
             let response = c.ui.interact(rect, id, sense);
+            // 按下就立刻给反馈：不等写入回来，也不等下一帧刷新。
+            if response.is_pointer_button_down_on() || response.dragged() {
+                pressed = Some(region.key);
+            }
             if response.has_focus() && tip.is_none() {
                 if let Some(hover) = details {
                     tip = Some(HoverOverlay::Details { lines: hover.details.clone(), anchor: region.bounds });
@@ -386,7 +394,7 @@ impl InputState {
                 .iter()
                 .any(|region| region.key.value() == *id && region.scroll_end.is_some())
         });
-        self.visuals(input, nodes, input.id, hovered, time, &mut result.animating);
+        self.visuals(input, nodes, input.id, hovered, pressed, time, &mut result.animating);
         tip
     }
 
@@ -480,6 +488,7 @@ impl InputState {
         nodes: &mut [Node],
         parent: NodeKey,
         hovered: Option<NodeKey>,
+        pressed: Option<NodeKey>,
         time: f64,
         animating: &mut bool,
     ) {
@@ -489,7 +498,7 @@ impl InputState {
                 group: children, ..
             } = &mut node.kind
             {
-                self.visuals(input, children, key, hovered, time, animating);
+                self.visuals(input, children, key, hovered, pressed, time, animating);
                 if let Some(offset) = self
                     .scroll
                     .get(&key.value())
@@ -499,7 +508,15 @@ impl InputState {
                     *children = vec![group(std::mem::take(children), [0.0, -offset], 0.0, None)];
                 }
             }
-            let Some(hover) = &node.hover else { continue };
+            let is_pressed = Some(key) == pressed;
+            // 没有声明 hover 的节点也要有按压反馈。
+            let Some(hover) = node.hover.clone() else {
+                if is_pressed {
+                    *node = press_wrap(input.c, node.clone(), 0.0);
+                    *animating = true;
+                }
+                continue;
+            };
             let entered = Some(key) == hovered;
             let duration = node
                 .animate
@@ -540,16 +557,45 @@ impl InputState {
                     )));
                 }
             }
-            if let Some(lift) = hover
+            let lift = hover
                 .lift
                 .as_ref()
                 .map(|lift| lift.initial() * value)
                 .filter(|lift| *lift != 0.0)
-            {
-                *node = group(vec![node.clone()], [0.0, -lift], 0.0, None);
+                .unwrap_or(0.0);
+            if lift != 0.0 || is_pressed {
+                // 按下时下沉 1px 并轻微缩一下，松手立刻回弹：手感跟原生按钮一致。
+                *node = if is_pressed {
+                    *animating = true;
+                    press_wrap(input.c, node.clone(), lift)
+                } else {
+                    group(vec![node.clone()], [0.0, -lift], 0.0, None)
+                };
             }
         }
     }
+}
+
+/// 按压反馈：以节点自身中心缩到 97%，再视 hover 的 lift 一起下沉 1px。
+/// `Kind::Group` 的 scale 是绕画布原点缩放的，直接给 0.97 会让按钮整体往左上跳几个像素，
+/// 所以这里用 translate 把缩放基准搬回节点中心。
+fn press_wrap(c: &Card<'_>, node: Node, lift: f32) -> Node {
+    const PRESS: f32 = 0.97;
+    let rect = bounds(c, &node, Transform::new(1.0));
+    let [dx, dy] = if rect.is_positive() {
+        let center = rect.center();
+        [
+            center.x * (1.0 - PRESS),
+            center.y * (1.0 - PRESS) + 1.0 - lift,
+        ]
+    } else {
+        [0.0, 1.0 - lift]
+    };
+    let mut wrapper = group(vec![node], [dx, dy], 0.0, None);
+    if let Kind::Group { scale, .. } = &mut wrapper.kind {
+        *scale = num(PRESS);
+    }
+    wrapper
 }
 
 pub(super) fn bounds(c: &Card<'_>, node: &Node, transform: Transform) -> Rect {
