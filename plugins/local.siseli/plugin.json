@@ -7,7 +7,7 @@
     "background": "#E8A33D"
   },
   "author": "31412",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "api": 1,
   "runtime": "js",
   "entry": "main.js",
@@ -37,120 +37,10 @@
     "style": {
       "accent": "#E8A33D",
       "density": "compact",
-      "surface": "plain"
+      "surface": "plain",
+      "emphasis": "normal"
     }
   },
-  "settings": [
-    {
-      "key": "dis_scale",
-      "label": "放电容量倍数：数值越大，同样的负载掉得越慢（基准 1.20）",
-      "type": "number",
-      "default": "1.2",
-      "min": 0.6,
-      "max": 3,
-      "step": 0.05,
-      "unit": "倍",
-      "precision": 2
-    },
-    {
-      "key": "chg_scale",
-      "label": "充电容量倍数：调大充得更慢，用来把充电曲线卡在满充 100% 上",
-      "type": "number",
-      "default": "1",
-      "min": 0.6,
-      "max": 3,
-      "step": 0.05,
-      "unit": "倍",
-      "precision": 2
-    },
-    {
-      "key": "base_eff",
-      "label": "放电基准容量 kWh/100%：速度 = 功率 ÷ 它，0 表示用内置 12.33，填数即锁死",
-      "type": "number",
-      "default": "0",
-      "min": 0,
-      "max": 22,
-      "step": 0.1,
-      "unit": "kWh",
-      "precision": 2
-    },
-    {
-      "key": "span_kwh",
-      "label": "20℃ 可用容量：0 表示按历史自动拟合（约 13.6 kWh）",
-      "type": "number",
-      "default": "0",
-      "min": 0,
-      "max": 25,
-      "step": 0.1,
-      "unit": "kWh",
-      "precision": 2
-    },
-    {
-      "key": "tail_k",
-      "label": "尾部缓释拐点：剩余 SOC 低于此值后放电逐渐放缓",
-      "type": "number",
-      "default": "10",
-      "min": 0,
-      "max": 40,
-      "step": 1,
-      "unit": "%",
-      "precision": 0
-    },
-    {
-      "key": "anchor_rate",
-      "label": "顶部收口速度：靠近满充时每分钟往 100% 拉多少点",
-      "type": "number",
-      "default": "0.1",
-      "min": 0.01,
-      "max": 1,
-      "step": 0.01,
-      "unit": "%",
-      "precision": 2
-    },
-    {
-      "key": "anchor_v0",
-      "label": "收口起点电压：端电压高于此值才开始往 100% 收",
-      "type": "number",
-      "default": "54.3",
-      "min": 50,
-      "max": 58,
-      "step": 0.1,
-      "unit": "V",
-      "precision": 1
-    },
-    {
-      "key": "anchor_v1",
-      "label": "满充电压：达到即认作 100% 停充保护点",
-      "type": "number",
-      "default": "55.2",
-      "min": 52,
-      "max": 60,
-      "step": 0.1,
-      "unit": "V",
-      "precision": 1
-    },
-    {
-      "key": "idle_eps",
-      "label": "静置判定：电池功率低于此值算待机，进入余量放空逻辑",
-      "type": "number",
-      "default": "0.12",
-      "min": 0,
-      "max": 1,
-      "step": 0.01,
-      "unit": "kW",
-      "precision": 2
-    },
-    {
-      "key": "price",
-      "label": "电费单价：主页「电费」按从电网买进来的电量乘这个价",
-      "type": "number",
-      "default": "0.5",
-      "min": 0.1,
-      "max": 3,
-      "step": 0.01,
-      "unit": "元/度",
-      "precision": 2
-    }
-  ],
-  "refreshMs": 100
+  "refreshMs": 100,
+  "settings": []
 }
