@@ -28,7 +28,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FRAME_BUDGET: Duration = Duration::from_millis(4);
+// 一屏画布的绘制预算。4ms 对带图、带文字、上百节点的场景画布太紧了：
+// 一超时就回退缓存帧，同时 result.hit 被清空，表现为「画面停住 + 怎么点都没反应」。
+// 放宽到 10ms，仍在 60 帧的预算内，但不再动不动就判超时。
+const FRAME_BUDGET: Duration = Duration::from_millis(10);
+/// 连续超时多少次才彻底放弃重建（改用缓存帧一直画）。插件每来一帧新画布都会清零计数。
+const FRAME_FAILURES: u8 = 6;
 const CACHE_LIMIT: usize = 8;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -310,7 +315,7 @@ fn draw_static(
     let deadline = cache.previous.is_some().then(|| Instant::now() + FRAME_BUDGET);
     let offset = (area.min.to_vec2() * pixels).round() / pixels;
     let clip = area.intersect(c.painter.clip_rect());
-    let mut timed_out = cache.failures >= 2;
+    let mut timed_out = cache.failures >= FRAME_FAILURES;
     if !timed_out {
         if cache.scene.is_none() {
             let previous = std::mem::take(&mut cache.geometry);
