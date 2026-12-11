@@ -319,7 +319,10 @@ fn draw_static(
     if !timed_out {
         if cache.scene.is_none() {
             let previous = std::mem::take(&mut cache.geometry);
-            let (scene, geometry) = Builder::new(view, deadline, &fonts, previous).build(canvas);
+            // 建场景只在新画布到来时做一次，代价大但之后每帧都复用。
+            // 这里必须让它跑完：16ms 的预算下，高一点的画布（比如首页 544）永远建不完，
+            // 于是每帧都退回上一张缓存帧 —— 表现就是点了页签画面不动。
+            let (scene, geometry) = Builder::new(view, None, &fonts, previous).build(canvas);
             cache.scene = scene.map(Arc::new);
             cache.geometry = geometry;
         }
