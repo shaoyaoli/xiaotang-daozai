@@ -265,7 +265,7 @@ function battCard(nodes, rc, soc, on) {
     var fw = (bw - 4.4) * clamp(soc / 100, 0, 1);
     if (fw > 0.4) nodes.push({ rect: [bx + 2.2, by + 2.2, fw, bh - 4.4], r: 1.8, fill: col });
     nodes.push({ text: "电池", at: [rc[0] + rc[2] / 2, rc[1] + 32], size: 6.5, align: "center", fill: FAINT });
-    nodes.push({ text: Math.round(soc) + "%", at: [rc[0] + rc[2] / 2, rc[1] + 40], size: 9.5, weight: 700, align: "center", fill: INK });
+    nodes.push({ text: socText(soc), at: [rc[0] + rc[2] / 2, rc[1] + 40], size: 9.5, weight: 700, align: "center", fill: INK });
 }
 
 // 连线：一根暗线打底，上面叠一条会往前跑的亮带，末端一个箭头
@@ -305,6 +305,9 @@ function hBar(nodes, ax, ay, bx, by, frac, color) {
 
 function money(v) { return "¥" + (v < 0 ? 0 : v).toFixed(2); }
 
+// SOC 一律保留一位小数：模型给的是 24.7，四舍五入成 25 会被当成另一个数。
+function socText(v) { return (Math.round(n(v, 0) * 10) / 10).toFixed(1) + "%"; }
+
 function hNode(nodes, cx, cy, key, label, value, color, on, size) {
     drawIcon(nodes, ICON[key], cx - size / 2, cy - size / 2, size, on ? color : a(color, 0.32), 1.35);
     nodes.push({ text: label, at: [cx, cy + size / 2 + 11], size: 7, align: "center", fill: MUTED });
@@ -322,7 +325,7 @@ function battNode(nodes, cx, cy, soc, on) {
     var fw = (w - 6) * clamp(soc / 100, 0, 1);
     if (fw > 0.6) nodes.push({ rect: [x + 3, y + 3, fw, h - 6], r: 1.8, fill: c });
     nodes.push({ text: "电池", at: [cx, cy + 20], size: 7, align: "center", fill: MUTED });
-    nodes.push({ text: Math.round(soc) + "%", at: [cx, cy + 33], size: 11.5, weight: 700, align: "center", fill: on ? INK : "#7C838D" });
+    nodes.push({ text: socText(soc), at: [cx, cy + 33], size: 11.5, weight: 700, align: "center", fill: on ? INK : "#7C838D" });
 }
 
 // 一条连线：底下淡线，上面跑一道流光，末端一个亮点和箭头
@@ -582,7 +585,7 @@ function homeNodes(nodes, o) {
     var cellsX = [0, 98, 197, 295], cy = sy + 33, ch = 40;
     var cells = [
         ["光伏", fmtKw(o.pv), C_PV, o.pv > 0.02],
-        ["电池", o.soc.toFixed(0) + "%", C_BATT, Math.abs(o.batt) > 0.02],
+        ["电池", socText(o.soc), C_BATT, Math.abs(o.batt) > 0.02],
         ["市电", Math.max(0, -o.grid).toFixed(2), C_GRID, o.grid < -0.02],
         ["负载", fmtKw(o.load), C_LOAD, o.load > 0.02]
     ];
@@ -925,7 +928,7 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
             key: "batt", name: "电池", color: C_BATT, series: S.batt, cur: battKw, text: signed(battKw),
             big: Math.abs(battKw) < 0.005 ? "0.00" : signed(battKw), unit: "kW", signed: true, symmetric: true,
             sub: Math.abs(battKw) < 0.05 ? "待机" : (battKw > 0 ? "放电中" : "充电中"),
-            rows: [["剩余电量", socKwh.toFixed(1) + " kWh"], ["电池电压", battV.toFixed(1) + " V"], ["估算 SOC", Math.round(socEst) + "%"]],
+            rows: [["剩余电量", socKwh.toFixed(1) + " kWh"], ["电池电压", battV.toFixed(1) + " V"], ["估算 SOC", socText(socEst)]],
             pct: socEst / 100
         },
         {
@@ -1183,7 +1186,7 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
             nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: color, width: 7, cap: "round" });
             nodes.push({ arc: { c: [cx, cy], r: rad, start: -90, sweep: sweepDeg }, stroke: a(mix(color, "#FFFFFF", 0.45), 0.55), width: 2, cap: "round" });
         }
-        nodes.push({ text: Math.round(pv01 * 100) + "%", at: [cx, cy + 5], size: 15, weight: 700, align: "center", fill: INK });
+        nodes.push({ text: pick.key === "batt" ? socText(pv01 * 100) : Math.round(pv01 * 100) + "%", at: [cx, cy + 5], size: 15, weight: 700, align: "center", fill: INK });
         nodes.push({ text: pick.key === "batt" ? (est ? "SOC 估算" : "SOC") : "占额定", at: [cx, cy + rad + 15], size: 7.5, align: "center", fill: FAINT });
 
         nodes.push({ text: hv ? "回看" : (hist ? "全天峰值" : "当前"), at: [2, by + 118], size: 8, fill: FAINT });
@@ -1206,7 +1209,7 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
             if (pick.key === "pv") {
                 rows = [["负载", fmtKw(hv.load)], ["市电", signed(hv.grid)], ["电池", signed(hv.batt)]];
             } else if (pick.key === "batt") {
-                rows = [["SOC 估算", Math.round(hv.socEst) + "%"], ["发电", fmtKw(hv.pv)], ["负载", fmtKw(hv.load)]];
+                rows = [["SOC 估算", socText(hv.socEst)], ["发电", fmtKw(hv.pv)], ["负载", fmtKw(hv.load)]];
             } else if (pick.key === "grid") {
                 rows = [["发电", fmtKw(hv.pv)], ["负载", fmtKw(hv.load)], ["电池", signed(hv.batt)]];
             } else {
@@ -1581,7 +1584,7 @@ function supplyNow(st) {
 
     return {
         text: text, short: short, color: color, score: Math.round(score),
-        soc: Math.round(soc), pv: pv, buy: buy, dis: dis, charge: charge, stale: stale
+        soc: soc, pv: pv, buy: buy, dis: dis, charge: charge, stale: stale
     };
 }
 
