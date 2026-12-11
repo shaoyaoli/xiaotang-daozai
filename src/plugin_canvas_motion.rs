@@ -253,13 +253,11 @@ pub(crate) fn draw_live_with_pet(
                 c.ui.ctx().request_repaint();
             }
         }
-        if !result.timed_out {
-            if let Some(tip) = tip {
-                tip.draw(&input);
-            }
-        } else {
-            result.hit = None;
+        if let Some(tip) = tip {
+            tip.draw(&input);
         }
+        // 绘制超时只是这一帧改画缓存帧，命中结果照样要交出去：
+        // 热区是按当前节点树算的，跟上一帧的坐标几乎一致，丢掉点击等于整页点不动。
         if result.animating {
             result.schedule(options.interaction_interval);
         } else if looping {
