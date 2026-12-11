@@ -402,9 +402,9 @@ function wireNodes(nodes, o, t) {
     var base = [];
     for (w = 0; w < WIRES.length; w++) {
         var p = WIRES[w], mag = fl[p.k].mag, active = mag > 0.05;
-        var line = { path: p.d, fill: "none", stroke: p.c, width: p.w, cap: "round", opacity: active ? 1 : 0.42 };
+        var line = { path: p.d, stroke: p.c, width: p.w, cap: "round", opacity: active ? 1 : 0.42 };
         if (p.dash) line.dash = p.dash;
-        base.push({ path: p.d, fill: "none", stroke: "#060809", width: p.w + 1.8, cap: "round", opacity: 0.46 });
+        base.push({ path: p.d, stroke: "#060809", width: p.w + 1.8, cap: "round", opacity: 0.46 });
         base.push(line);
     }
     nodes.push({ group: base, translate: [0, SCENE_Y], scale: 1 });
@@ -436,8 +436,8 @@ function wireNodes(nodes, o, t) {
             }
             var d = "M";
             for (i = 0; i < body.length; i++) d += (i ? " L" : " ") + r1(body[i][0]) + " " + r1(SCENE_Y + body[i][1]);
-            nodes.push({ path: d, fill: "none", stroke: head, width: 5.2, cap: "round", opacity: 0.20 * br });
-            nodes.push({ path: d, fill: "none", stroke: head, width: 2.5, cap: "round", opacity: 0.95 * br });
+            nodes.push({ path: d, stroke: head, width: 5.2, cap: "round", opacity: 0.20 * br });
+            nodes.push({ path: d, stroke: head, width: 2.5, cap: "round", opacity: 0.95 * br });
             for (i = 2; i < body.length; i++) {
                 nodes.push({
                     circle: [body[i][0], SCENE_Y + body[i][1], 1.5],
