@@ -22,6 +22,14 @@ pub(super) type NodeKey = egui::Id;
 const SLIDE_STEP: f32 = 0.002;
 /// 拖动滑块时两次动作之间的最短间隔。
 const SLIDE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(33);
+/// 探针：指针每移动这么多（换算成 0 到 1 的比例）才发一次动作。
+const PROBE_STEP: f32 = 0.0008;
+/// 探针两次动作之间的最短间隔。
+const PROBE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+/// 指针停在原地时的补发节奏。
+const PROBE_REPEAT: std::time::Duration = std::time::Duration::from_millis(200);
+/// 指针离开后，重复补发收起动作的时长。
+const PROBE_CLEAR: std::time::Duration = std::time::Duration::from_millis(2500);
 
 pub(super) fn key(parent: NodeKey, index: usize, node: &Node) -> NodeKey {
     node.id.as_ref().map_or_else(
@@ -38,6 +46,12 @@ pub(super) struct InputState {
     slides: BTreeMap<u64, (f32, std::time::Instant)>,
     /// 正在被按住的滑块：宿主按这个值实时画滑块头，不用等写入回来。
     pub(super) active_slide: Option<SlideActive>,
+    /// 探针上次发出的比例与时刻，用来限制指针移动时的动作频率。
+    probes: BTreeMap<u64, (f32, std::time::Instant)>,
+    /// 当前有指针停留的探针（区域 key + 动作名），指针离开时补发一个收起动作。
+    probe_live: Option<(u64, String)>,
+    /// 正在补发的收起动作（动作名、补发截止时刻、上次补发时刻）。
+    probe_clear: Option<(String, std::time::Instant, std::time::Instant)>,
 }
 
 impl InputState {
@@ -76,6 +90,8 @@ struct Region<'a> {
     clip: Clip,
     hit: Option<&'a Hit>,
     slide: bool,
+    probe: bool,
+    text_input: bool,
     hover: Option<&'a Hover>,
     scroll_end: Option<f32>,
     scroll_scale: f32,
@@ -260,6 +276,20 @@ impl InputState {
         self.regions(c, nodes, root, &root_clip, input.id, pointer, &mut regions);
         let under_pointer =
             |r: &&Region<'_>| pointer.is_some_and(|p| r.bounds.contains(p) && r.clip.contains(p));
+        // 指针压在可点区域上时把这块的屏幕矩形记下来：外层翻页据此让路，
+        // 免得在小控件上滚一格格的时候把岛屿翻到下一页。
+        let wheel_zone = regions
+            .iter()
+            .rev()
+            .filter(under_pointer)
+            .find(|r| r.hit.is_some())
+            .map(|r| r.bounds);
+        if let Some(zone) = wheel_zone {
+            let now = ctx.input(|i| i.time);
+            ctx.data_mut(|data| {
+                data.insert_temp(egui::Id::new("canvas-wheel-zone"), (zone, now));
+            });
+        }
         let hovered = regions
             .iter()
             .rev()
@@ -298,6 +328,35 @@ impl InputState {
             }
         }
         let mut pressed: Option<NodeKey> = None;
+        // 滚轮：指针停在带动作的区域上（且这一片没有滚动区接手），就把滚动量交给插件，
+        // 做成 date-picker 那种「滚一格换一天」的手感。滚动区优先，避免图表页抢走翻列表。
+        if result.scroll_area.is_none() {
+            let dy = ctx.input_mut(|state| {
+                let dy = state.raw_scroll_delta.y;
+                if dy != 0.0 {
+                    state.raw_scroll_delta.y = 0.0;
+                    state.smooth_scroll_delta.y = 0.0;
+                }
+                dy
+            });
+            if dy != 0.0 {
+                if let Some(region) = regions
+                    .iter()
+                    .rev()
+                    .filter(under_pointer)
+                    .find(|r| matches!(r.hit, Some(Hit::Action(_))))
+                {
+                    if let Some(Hit::Action(name)) = &region.hit {
+                        let step = if dy > 0.0 { -1 } else { 1 };
+                        result.hit = Some(Hit::Action(format!("{name}@w{step}")));
+                        // 画布已经把这格滚轮吃掉了：记一笔时间，外层翻页看这个时间戳让路，
+                        // 否则滚日期滚筒时会顺手把岛屿翻到下一页。
+                        let now = ctx.input(|i| i.time);
+                        ctx.data_mut(|data| data.insert_temp(egui::Id::new("canvas-wheel-at"), now));
+                    }
+                }
+            }
+        }
         for region in &regions {
             // 动作永远注册成可点：能不能立刻提交由上层队列决定（提交不了就排队）。
             // 之前这里跟着 allow_action 一起关掉，正好落在“插件正在跑、写入正在飞”的那几百毫秒里，
@@ -337,6 +396,49 @@ impl InputState {
             }
             if response.hovered() && under_pointer(&region) {
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if region.text_input {
+                // 输入框：点一下拿焦点，之后把键盘敲进去的东西按 id@t… 发回插件。
+                // 自己维护光标和文本都交给插件，宿主只做转发，免得两边状态打架。
+                if let Hit::Action(name) = action {
+                    if response.clicked() {
+                        response.request_focus();
+                    }
+                    if response.has_focus() {
+                        ctx.set_cursor_icon(egui::CursorIcon::Text);
+                        let mut typed = String::new();
+                        let mut back = false;
+                        let mut enter = false;
+                        let mut esc = false;
+                        ctx.input(|i| {
+                            for event in &i.events {
+                                match event {
+                                    egui::Event::Text(t) => typed.push_str(t),
+                                    egui::Event::Key { key, pressed: true, .. } => match key {
+                                        egui::Key::Backspace => back = true,
+                                        egui::Key::Enter => enter = true,
+                                        egui::Key::Escape => esc = true,
+                                        _ => {}
+                                    },
+                                    _ => {}
+                                }
+                            }
+                        });
+                        if back {
+                            result.hit = Some(Hit::Action(format!("{name}@bs")));
+                        }
+                        if !typed.is_empty() {
+                            result.hit = Some(Hit::Action(format!("{name}@t{typed}")));
+                        }
+                        if enter {
+                            result.hit = Some(Hit::Action(format!("{name}@ok")));
+                        }
+                        if esc {
+                            result.hit = Some(Hit::Action(format!("{name}@esc")));
+                        }
+                    }
+                }
+                continue;
             }
             if region.slide {
                 if let Hit::Action(name) = action {
@@ -379,12 +481,73 @@ impl InputState {
                 }
                 continue;
             }
+            // 探针：指针落在区域里就按横坐标发比例，不用按下。图表悬停竖线、读数联动全靠这个。
+            if region.probe {
+                if let Hit::Action(name) = action {
+                    if let Some(p) = pointer.filter(|_| under_pointer(&region)) {
+                        let t = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                        let now = std::time::Instant::now();
+                        let last = self.probes.get(&region.key.value()).copied();
+                        // 指针不动的时候也要按节奏补发一次：插件换画面那一下会把上一次动作判成过期，
+                        // 只发一次的写法会表现为“停在那儿就没联动，得再抖一下鼠标才出来”。
+                        let send = match last {
+                            None => true,
+                            Some((last, at)) => {
+                                let since = now.duration_since(at);
+                                ((t - last).abs() >= PROBE_STEP && since >= PROBE_INTERVAL)
+                                    || since >= PROBE_REPEAT
+                            }
+                        };
+                        if send {
+                            self.probes.insert(region.key.value(), (t, now));
+                            self.probe_live = Some((region.key.value(), name.clone()));
+                            result.hit = Some(Hit::Action(format!("{name}@{t:.4}")));
+                            result.animating = true;
+                        }
+                    }
+                }
+                continue;
+            }
             let keyboard_selection = details.is_some() && response.has_focus()
                 && !response.clicked_by(egui::PointerButton::Primary);
             if response.clicked() && (keyboard_selection || pointer.is_none() || under_pointer(&region)) {
                 result.hit = Some((*action).clone());
             }
         }
+        // 指针从探针上移开：补发收起动作，插件据此把竖线和读数还原成实时值。
+        // 一次写入可能被“画面刚换过”判成过期，所以这段时间里反复补几次，插件那边也按时间兜底。
+        let on_probe = pointer.is_some_and(|_| regions.iter().any(|r| r.probe && under_pointer(&r)));
+        if let Some((key, name)) = self.probe_live.clone() {
+            let still = pointer.is_some_and(|_| {
+                regions
+                    .iter()
+                    .any(|r| r.probe && r.key.value() == key && under_pointer(&r))
+            });
+            if !still {
+                self.probe_live = None;
+                self.probes.remove(&key);
+                // last 往前退一个间隔：离开的那一帧就把收起动作发出去，别等 200ms 才动
+                let now = std::time::Instant::now();
+                self.probe_clear = Some((name, now + PROBE_CLEAR, now - PROBE_REPEAT));
+            }
+        }
+        if on_probe {
+            self.probe_clear = None;
+        } else if let Some((name, until, last)) = self.probe_clear.clone() {
+            let now = std::time::Instant::now();
+            if now >= until {
+                self.probe_clear = None;
+            } else if now.duration_since(last) >= PROBE_REPEAT {
+                self.probe_clear = Some((name.clone(), until, now));
+                if result.hit.is_none() {
+                    result.hit = Some(Hit::Action(format!("{name}@-1")));
+                    result.animating = true;
+                }
+            }
+        }
+        self.probes.retain(|id, _| {
+            regions.iter().any(|region| region.probe && region.key.value() == *id)
+        });
         self.slides.retain(|id, _| {
             regions.iter().any(|region| region.slide && region.key.value() == *id)
         });
@@ -448,6 +611,8 @@ impl InputState {
                         clip: clip.clone(),
                         hit: node.hit.as_ref(),
                         slide: node.slide,
+                        probe: node.probe,
+                        text_input: node.text_input,
                         hover: node.hover.as_ref(),
                         scroll_end,
                         scroll_scale: scale,

@@ -8,11 +8,11 @@ mod path;
 use live::{Animation, Binding, Burst, Hit, Hover, Loop, Scroll, Tip};
 pub(crate) use path::{parse as parse_path, PathCommand};
 
-const MAX_NODES: usize = 1500;
-const MAX_DEPTH: usize = 8;
-const MAX_PATH_COMMANDS: usize = 4000;
-const MAX_TEXT: usize = 2000;
-const COORD_LIMIT: f32 = 2000.0;
+const MAX_NODES: usize = 30000;
+const MAX_DEPTH: usize = 24;
+const MAX_PATH_COMMANDS: usize = 120000;
+const MAX_TEXT: usize = 100000;
+const COORD_LIMIT: f32 = 20000.0;
 
 pub(crate) type Point = [Num; 2];
 pub(crate) type Bounds = [Num; 4];
@@ -37,8 +37,8 @@ impl Canvas {
     pub(crate) fn parse(value: serde_json::Value) -> Result<Self, String> {
         let raw: RawCanvas =
             serde_json::from_value(value).map_err(|error| format!("画布格式有误（{error}）"))?;
-        if !(40.0..=360.0).contains(&raw.height) {
-            return Err("画布高度必须在 40 到 360 之间".into());
+        if !(40.0..=2400.0).contains(&raw.height) {
+            return Err("画布高度必须在 40 到 2400 之间".into());
         }
         Self::parse_nodes(raw, false)
     }
@@ -326,6 +326,8 @@ pub(crate) struct Node {
     pub id: Option<String>,
     pub roll: bool,
     pub animate: Option<Animation>,
+    /// 只做离场淡出：节点消失时按这个时长淡出，位置和外观不做插值（跟手的线不能有滞后）。
+    pub fade: Option<u16>,
     pub looping: Option<Loop>,
     pub burst: Option<Burst>,
     pub hit: Option<Hit>,
@@ -333,6 +335,11 @@ pub(crate) struct Node {
     pub slide: bool,
     /// 滑块当前值（0 到 1），由宿主画轨道和滑块头，拖动时跟手。
     pub value: Option<Num>,
+    /// 探针：指针在区域内移动（不用按下）就按横坐标算出 0 到 1 的比例，附在动作 id 后（`id@0.42`）；
+    /// 指针离开时补发一个 `id@-1`，插件据此收起跟手的竖线。
+    pub probe: bool,
+    /// 输入框：拿焦点后接收键盘输入，按 `id@t…` 发回插件。
+    pub text_input: bool,
     pub hover: Option<Hover>,
     pub scroll: Option<Scroll>,
     pub tips: Vec<Tip>,
@@ -432,12 +439,19 @@ struct RawNode {
     #[serde(default)]
     roll: bool,
     animate: Option<Animation>,
+    /// 只做离场淡出的时长（毫秒），位置不插值。
+    fade: Option<u16>,
     #[serde(rename = "loop")]
     looping: Option<Loop>,
     burst: Option<Burst>,
     hit: Option<Hit>,
     #[serde(default)]
     slide: bool,
+    #[serde(default)]
+    probe: bool,
+    /// 输入框：点击拿到焦点后，宿主把敲进去的字符以 `id@t文本` / `id@bs` / `id@ok` 发回来。
+    #[serde(default)]
+    text_input: bool,
     value: Option<Num>,
     hover: Option<Hover>,
     scroll: Option<Scroll>,
@@ -525,11 +539,11 @@ struct Budget<'a> {
 impl Budget<'_> {
     fn nodes(&mut self, nodes: Vec<RawNode>, depth: usize) -> Result<Vec<Node>, String> {
         if depth > MAX_DEPTH && !nodes.is_empty() {
-            return Err("画布最多嵌套 8 层".into());
+            return Err(format!("画布最多嵌套 {MAX_DEPTH} 层"));
         }
         self.nodes += nodes.len();
         if self.nodes > MAX_NODES {
-            return Err("画布最多 1500 个节点".into());
+            return Err(format!("画布最多 {MAX_NODES} 个节点"));
         }
         nodes
             .into_iter()
@@ -685,10 +699,13 @@ impl Budget<'_> {
             id: raw.id,
             roll: raw.roll,
             animate: raw.animate,
+            fade: raw.fade,
             looping: raw.looping,
             burst: raw.burst,
             hit: raw.hit,
             slide: raw.slide,
+            probe: raw.probe,
+            text_input: raw.text_input,
             value: raw.value,
             hover: raw.hover,
             scroll: raw.scroll,
@@ -795,8 +812,8 @@ impl Budget<'_> {
                 || matches!(pet.mood, PetMood::Expressions | PetMood::Expression(_))
             {
                 self.loops += 1;
-                if self.loops > 8 {
-                    return Err("画布最多同时循环 8 个节点".into());
+                if self.loops > 64 {
+                    return Err("画布最多同时循环 64 个节点".into());
                 }
             }
             if let Some(id) = pet.id {
@@ -840,7 +857,7 @@ impl Budget<'_> {
     fn text(&mut self, raw: &mut RawNode, text: String) -> Result<Kind, String> {
         self.text += text.chars().count();
         if self.text > MAX_TEXT {
-            return Err("画布文字最多 2000 字".into());
+            return Err(format!("画布文字最多 {MAX_TEXT} 字"));
         }
         if text
             .chars()
@@ -881,20 +898,23 @@ impl Budget<'_> {
         if raw
             .animate
             .as_ref()
-            .is_some_and(|animation| !(120..=1200).contains(&animation.ms))
+            .is_some_and(|animation| !(120..=6000).contains(&animation.ms))
         {
-            return Err("画布过渡时长必须在 120 到 1200 毫秒之间".into());
+            return Err("画布过渡时长必须在 120 到 6000 毫秒之间".into());
+        }
+        if raw.fade.is_some_and(|ms| !(80..=6000).contains(&ms)) {
+            return Err("画布离场淡出时长必须在 80 到 6000 毫秒之间".into());
         }
         if let Some(animation) = &raw.looping {
             self.loops += 1;
-            if self.loops > 8 || animation.period_ms < 800 {
-                return Err("画布最多同时循环 8 个节点，且周期至少为 800 毫秒".into());
+            if self.loops > 64 || animation.period_ms < 100 {
+                return Err("画布最多同时循环 64 个节点，且周期至少为 100 毫秒".into());
             }
         }
         if let Some(hit) = &raw.hit {
             self.hits += 1;
-            if self.hits > 64 {
-                return Err("画布最多 64 个点击区域".into());
+            if self.hits > 1024 {
+                return Err("画布最多 1024 个点击区域".into());
             }
             if !hit.valid() {
                 return Err("画布点击内容无效".into());
@@ -902,6 +922,9 @@ impl Budget<'_> {
         }
         if raw.slide && !matches!(raw.hit.as_ref(), Some(Hit::Action(_))) {
             return Err("画布滑块需要动作点击区域".into());
+        }
+        if raw.probe && !matches!(raw.hit.as_ref(), Some(Hit::Action(_))) {
+            return Err("画布探针需要动作点击区域".into());
         }
         if raw.value.is_some() && !raw.slide {
             return Err("画布 value 只用于滑块".into());
@@ -930,7 +953,7 @@ impl Budget<'_> {
                 }
                 self.text += hint.chars().count();
                 if self.text > MAX_TEXT {
-                    return Err("画布文字最多 2000 字".into());
+                    return Err(format!("画布文字最多 {MAX_TEXT} 字"));
                 }
             }
         }

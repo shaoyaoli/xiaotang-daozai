@@ -55,6 +55,13 @@ impl Transition<'_> {
                 .id
                 .as_deref()
                 .and_then(|id| self.previous.get(id).copied());
+            // fade 节点只做离场淡出：跟手的竖线不能有位置滞后，所以进场和移动都不插值。
+            if node.fade.is_some() {
+                if let Kind::Group { group, .. } = &mut node.kind {
+                    self.nodes(group, &[], active);
+                }
+                continue;
+            }
             if let Some(animation) = node.animate.as_ref().filter(|_| node.id.is_some()) {
                 let progress = self.elapsed * 1000.0 / f64::from(animation.ms);
                 if progress < 1.0 && previous.is_none_or(|previous| different(node, previous)) {
@@ -97,14 +104,24 @@ impl Transition<'_> {
         if old.id.as_ref().is_some_and(|id| self.current.contains(id)) {
             return None;
         }
-        if let Some(animation) = old.animate.as_ref().filter(|_| old.id.is_some()) {
-            let progress = self.elapsed * 1000.0 / f64::from(animation.ms);
+        // 离场时长：fade 优先（只淡出、不插位置），否则看 animate。
+        let exit = old
+            .fade
+            .map(|ms| (f64::from(ms), Ease::Linear))
+            .or_else(|| {
+                old.animate
+                    .as_ref()
+                    .filter(|_| old.id.is_some())
+                    .map(|animation| (f64::from(animation.ms), animation.ease))
+            });
+        if let Some((ms, easing)) = exit {
+            let progress = self.elapsed * 1000.0 / ms;
             if progress < 1.0 {
                 let mut node = old.clone();
                 stop_interaction(&mut node);
                 node.style.opacity =
                     num(node.style.opacity.initial()
-                        * (1.0 - ease(animation.ease, progress as f32)));
+                        * (1.0 - ease(easing, progress as f32)));
                 *active = true;
                 return Some(node);
             }

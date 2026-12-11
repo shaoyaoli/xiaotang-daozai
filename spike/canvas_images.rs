@@ -15,12 +15,12 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-pub(super) const IMAGE_LIMIT: u64 = 512 * 1024;
-const SIDE_LIMIT: u32 = 1024;
-const HISTORY_BUDGET: usize = 32 * 1024 * 1024;
-const ACTIVE_BUDGET: usize = 64 * 1024 * 1024;
-const ACTIVE_RESERVE: usize = 8 * 1024 * 1024;
-const TEXTURE_LIMIT: usize = 128;
+pub(super) const IMAGE_LIMIT: u64 = 64 * 1024 * 1024;
+const SIDE_LIMIT: u32 = 4096;
+const HISTORY_BUDGET: usize = 256 * 1024 * 1024;
+const ACTIVE_BUDGET: usize = 512 * 1024 * 1024;
+const ACTIVE_RESERVE: usize = 32 * 1024 * 1024;
+const TEXTURE_LIMIT: usize = 1024;
 const PIXEL_BYTES: usize = std::mem::size_of::<egui::Color32>();
 pub(super) type CanvasImages = BTreeMap<String, CanvasImage>;
 
@@ -151,7 +151,7 @@ impl CanvasImage {
             let mut limits = image::Limits::default();
             limits.max_image_width = Some(SIDE_LIMIT);
             limits.max_image_height = Some(SIDE_LIMIT);
-            limits.max_alloc = Some(16 * 1024 * 1024);
+            limits.max_alloc = Some(128 * 1024 * 1024);
             reader.limits(limits);
             let rgba = reader.decode()?.into_rgba8();
             egui::ColorImage::from_rgba_unmultiplied(
@@ -269,7 +269,7 @@ impl<'de> Deserialize<'de> for CanvasImage {
         use serde::de::Error;
         let encoded = String::deserialize(deserializer)?;
         if encoded.len() as u64 > IMAGE_LIMIT.div_ceil(3) * 4 {
-            return Err(Error::custom("插件画布图片超过 512 KiB"));
+            return Err(Error::custom("插件画布图片超过 64 MiB"));
         }
         let bytes = STANDARD.decode(encoded).map_err(Error::custom)?;
         Ok(Self {
@@ -337,7 +337,7 @@ pub(super) fn decode_all(
         };
         let bytes = load(&name, limit)?;
         if bytes.len() as u64 > limit {
-            return Err(fail("插件画布图片合计超过 512 KiB"));
+            return Err(fail("插件画布图片合计超过 64 MiB"));
         }
         if name == COVER_FILE && bytes.len() as u64 > remaining {
             continue;
@@ -530,8 +530,8 @@ mod tests {
                 .unwrap();
             output.into_inner()
         };
-        assert!(CanvasImage::checked("image.png", png(1024)).is_ok());
-        assert!(CanvasImage::checked("image.png", png(1025)).is_err());
+        assert!(CanvasImage::checked("image.png", png(4096)).is_ok());
+        assert!(CanvasImage::checked("image.png", png(4097)).is_err());
 
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#000"/></svg>"##;
         let mut bytes = svg.to_vec();

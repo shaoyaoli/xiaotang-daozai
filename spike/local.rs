@@ -97,7 +97,7 @@ use std::{
 const MATERIAL_SOURCE_LIMIT: u64 = 64 * 1024;
 const PAGE_SHORTCUT_SOURCE_LIMIT: u64 = 4 * 1024;
 const PAGE_SHORTCUT_ENTRY: &str = "shortcuts.json";
-const SCRIPT_SOURCE_LIMIT: u64 = 256 * 1024;
+const SCRIPT_SOURCE_LIMIT: u64 = 16 * 1024 * 1024;
 const BACKDROP_PERMISSION: &str = "screen.backdrop";
 const SOURCE_PERMISSION: &str = "source.read";
 #[cfg(windows)]
@@ -733,13 +733,13 @@ impl Manifest {
             return Err(fail(&format!("refreshSeconds 须为 {min_refresh}～86400 秒")));
         }
         if let Some(ms) = m.refresh_ms {
-            let allowed = (100..=1000).contains(&ms)
+            let allowed = (16..=10000).contains(&ms)
                 && m.owner == "status"
                 && m.has_capability("timer")
                 && m.source_kind() == Some(SourceKind::Loopback);
             if !allowed {
                 return Err(fail(
-                    "refreshMs 只适用于声明了 timer 的本机回环状态页插件，取值 100～1000 毫秒",
+                    "refreshMs 只适用于声明了 timer 的本机回环状态页插件，取值 16～10000 毫秒",
                 ));
             }
         }
@@ -1018,7 +1018,7 @@ impl Package {
     }
 
     fn read(path: &Path) -> Result<Self> {
-        let manifest = Manifest::decode(&bounded(path, 32 * 1024)?)?;
+        let manifest = Manifest::decode(&bounded(path, 512 * 1024)?)?;
         let entry = Path::new(&manifest.entry);
         let base = path
             .parent()

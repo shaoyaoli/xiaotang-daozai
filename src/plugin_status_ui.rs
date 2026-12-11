@@ -56,7 +56,7 @@ const CANVAS_LEFT: f32 = crate::app::STATUS_BODY_MARGIN;
 const CANVAS_LOGICAL_WIDTH: f32 = 387.0;
 const CANVAS_VISIBLE_WIDTH: f32 = crate::app::PW - CANVAS_LEFT * 2.0;
 pub(crate) const STATUS_CANVAS_SCALE: f32 = CANVAS_VISIBLE_WIDTH / CANVAS_LOGICAL_WIDTH;
-const MAX_CANVAS_CONTENT_HEIGHT: f32 = 360.0;
+const MAX_CANVAS_CONTENT_HEIGHT: f32 = 640.0;
 pub(crate) type CanvasPaint<'a> = dyn FnMut(&Card<'_>, &Arc<Canvas>, egui::Rect, CanvasTheme) + 'a;
 
 #[derive(Clone, Copy)]

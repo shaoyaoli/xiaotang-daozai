@@ -61,7 +61,7 @@ pub const FLARE_H: f32 = 16.0; // 外翻收敛高度
 pub const RAD: f32 = 33.0; // 底部圆角
 pub const WIN_W: f32 = 640.0; // 窗口（透明画布）
 pub const CANVAS_W: f32 = WIN_W + 320.0; // 保留右侧通知及阴影的完整空间，原岛仍按 WIN_W 定位。
-pub const WIN_H: f32 = 378.0 + PAGE_SHORTCUT_ROW_H; // 性能页展开 360 高，再留出投影
+pub const WIN_H: f32 = 682.0 + PAGE_SHORTCUT_ROW_H; // 插件画布最高 640，再加顶栏与投影
 /// 胶囊皮肤与屏幕顶边的间隙。
 pub const PILL_GAP: f32 = 6.0;
 
@@ -2911,7 +2911,14 @@ impl App {
                     }).is_some_and(|area|area.contains(cursor));
                 #[cfg(not(feature="sdk-js"))]
                 let status_scroll=false;
-                if mail_reading || mail_list || music_volume || status_scroll {self.wheel_delta=0.0;}
+                // 插件画布刚把这格滚轮当动作吃掉（日期滚筒那种）：翻页让路，优先级排在翻页之上。
+                // 指针压在画布的可点区域上时也一样——滚轮先归插件，不然滚小控件会顺手翻页。
+                #[cfg(feature="sdk-js")]
+                let canvas_wheel=ctx.data(|data|data.get_temp::<(egui::Rect,f64)>(egui::Id::new("canvas-wheel-zone")))
+                    .is_some_and(|(zone,at)|self.t-at<0.5 && zone.contains(env.cursor.unwrap_or_default()));
+                #[cfg(not(feature="sdk-js"))]
+                let canvas_wheel=false;
+                if mail_reading || mail_list || music_volume || status_scroll || canvas_wheel {self.wheel_delta=0.0;}
                 else {
                     // 累积高精度滚轮的小幅输入；停顿或反向时丢弃上一段余量。
                     if self.t-self.wheel_at>0.18 || self.wheel_delta*scroll<0.0 {self.wheel_delta=0.0;}

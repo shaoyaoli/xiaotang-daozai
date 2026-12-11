@@ -9,7 +9,7 @@ use std::{
 };
 use url::{Host, Url};
 
-const MAX_BYTES: u64 = 128 * 1024;
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
 const FILE_ERROR: &str = "请选择普通的本地文件。网络路径和重解析点不受支持";
 const URL_ERROR: &str = "请输入 http://127.0.0.1、http://[::1] 或 http://localhost 的完整接口地址";
