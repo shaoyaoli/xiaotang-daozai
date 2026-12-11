@@ -375,15 +375,25 @@ function ptAt(pts, cum, s) {
 }
 
 // 相对坐标的小三角：先按角度旋转再平移，画布没有 transform，只能自己算
-function triNode(nodes, x, y, ang, pts, fill) {
+function triNode(nodes, id, x, y, ang, pts, fill) {
     var cs = Math.cos(ang), sn = Math.sin(ang);
     var d = "M";
     for (var i = 0; i < pts.length; i++) {
         var px = pts[i][0], py = pts[i][1];
         d += (i ? " L" : " ") + r1(x + px * cs - py * sn) + " " + r1(y + px * sn + py * cs);
     }
-    nodes.push({ path: d + " Z", fill: fill });
+    var node = { path: d + " Z", fill: fill };
+    if (id) {
+        node.id = id;
+        node.animate = FLOW_ANIM;
+    }
+    nodes.push(node);
 }
+
+// 流光每 100ms 才重算一次位置，单靠这个频率看着就是一跳一跳的。
+// 给每个光包一个稳定 id + animate：宿主拿上一帧的位置线性插到这一帧，
+// 按屏幕刷新率补中间帧，看起来就是连续流动，不用把插件刷新率堆到 60fps。
+var FLOW_ANIM = { ms: 100, ease: "linear" };
 
 // 每条线这一帧的流向：不向电网送电，市电只取不送
 function wireFlowOf(o) {
@@ -420,13 +430,14 @@ function wireNodes(nodes, o, t) {
         if (L < 20 || pw.pulse) {                        // 太短的一段：原地呼吸
             var mid = ptAt(pw.pts, cum, L * 0.5);
             var pulse = 0.34 + 0.34 * Math.sin(t * 2 * Math.PI / 1.6);
-            nodes.push({ circle: [mid[0], SCENE_Y + mid[1], 2.6], fill: a(head, clamp(pulse * 1.7 * br, 0, 1)) });
+            nodes.push({ id: "fp-" + pw.k + "-" + w, circle: [mid[0], SCENE_Y + mid[1], 2.6], fill: a(head, clamp(pulse * 1.7 * br, 0, 1)) });
             continue;
         }
 
         var npk = Math.round(clamp(L / 50, 1, 4));
         var blen = clamp(L * 0.5, 8, 19);
         for (var j = 0; j < npk; j++) {
+            var tag = "fl-" + pw.k + "-" + w + "-" + j;
             var sh = (v * t + j * L / npk) % L;
             if (f.rev) sh = L - sh;
             var body = [], qs = [0, 0.21, 0.47, 0.74, 1.0], q;
@@ -436,21 +447,23 @@ function wireNodes(nodes, o, t) {
             }
             var d = "M";
             for (i = 0; i < body.length; i++) d += (i ? " L" : " ") + r1(body[i][0]) + " " + r1(SCENE_Y + body[i][1]);
-            nodes.push({ path: d, stroke: head, width: 5.2, cap: "round", opacity: 0.20 * br });
-            nodes.push({ path: d, stroke: head, width: 2.5, cap: "round", opacity: 0.95 * br });
+            nodes.push({ id: tag + "-g", path: d, stroke: head, width: 5.2, cap: "round", opacity: 0.20 * br, animate: FLOW_ANIM });
+            nodes.push({ id: tag + "-c", path: d, stroke: head, width: 2.5, cap: "round", opacity: 0.95 * br, animate: FLOW_ANIM });
             for (i = 2; i < body.length; i++) {
                 nodes.push({
+                    id: tag + "-t" + i,
                     circle: [body[i][0], SCENE_Y + body[i][1], 1.5],
-                    fill: a(head, [0, 0, 0.55, 0.32, 0.15][i] * br)
+                    fill: a(head, [0, 0, 0.55, 0.32, 0.15][i] * br),
+                    animate: FLOW_ANIM
                 });
             }
             var hp = ptAt(pw.pts, cum, sh);
             var tp = f.rev ? ptAt(pw.pts, cum, sh + 1.5) : ptAt(pw.pts, cum, sh - 1.5);
             var ang = Math.atan2(hp[1] - tp[1], hp[0] - tp[0]);
-            nodes.push({ circle: [hp[0], SCENE_Y + hp[1], 4.2], fill: "#060809", opacity: 0.34 });
-            triNode(nodes, hp[0], SCENE_Y + hp[1], ang, [[-2.2, -2.5], [-2.2, 2.5], [3.0, 0]], "#06080999");
-            triNode(nodes, hp[0], SCENE_Y + hp[1], ang, [[-1.4, -1.9], [-1.4, 1.9], [2.3, 0]], head);
-            triNode(nodes, hp[0], SCENE_Y + hp[1], ang, [[-1.1, -1.3], [-1.1, 1.3], [1.6, 0]], "#FFFFFFEB");
+            nodes.push({ id: tag + "-h", circle: [hp[0], SCENE_Y + hp[1], 4.2], fill: "#060809", opacity: 0.34, animate: FLOW_ANIM });
+            triNode(nodes, tag + "-a0", hp[0], SCENE_Y + hp[1], ang, [[-2.2, -2.5], [-2.2, 2.5], [3.0, 0]], "#06080999");
+            triNode(nodes, tag + "-a1", hp[0], SCENE_Y + hp[1], ang, [[-1.4, -1.9], [-1.4, 1.9], [2.3, 0]], head);
+            triNode(nodes, tag + "-a2", hp[0], SCENE_Y + hp[1], ang, [[-1.1, -1.3], [-1.1, 1.3], [1.6, 0]], "#FFFFFFEB");
         }
     }
 }
@@ -734,6 +747,14 @@ function legendNodes(nodes) {
     nodes.push({ text: "橙色虚线 = 满充保护点，蓝色虚线 = 欠压保护点", at: [2, 459], size: 6.5, fill: FAINT, max_width: W - 4 });
 }
 
+// SOC 只有模型说了算。BMS 的 batteryPercentage 是电压映射值，
+// 静置回弹、带载压降、低温都会把它抬成假高值，只留作模型完全缺席时的兜底。
+function modelSoc(st) {
+    var est = st && st.battery && st.battery.socEst;
+    if (est && typeof est.soc === "number" && isFinite(est.soc)) return clamp(est.soc, 0, 100);
+    return clamp(n(st && st.battery && st.battery.soc, 0), 0, 100);
+}
+
 function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
     // 秒级时间戳换算成本地「月-日」，跟历史日归档的 d 字段同一个写法
     // 注意：插件沙箱里的 Date 取本地字段走的是 UTC，必须自己加 +8 再用 getUTC*，
@@ -756,9 +777,10 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
     }
 
     var soc = n(st.battery && st.battery.soc, 0);
-    // 云端 batteryPercentage 是电压映射值，静置回弹后会虚高；优先用桥里那个自学习估算
+    // 云端 batteryPercentage 是电压映射值，静置回弹后虚高，压根不能当读数；
+    // 一律用桥里那个自学习模型的估算值，模型说 0 就是 0，不再偷偷退回 BMS。
     var est = (st.battery && st.battery.socEst) || null;
-    var socEst = est && n(est.soc, 0) > 0.5 ? n(est.soc, soc) : soc;   // 估算值缺席/为 0 时用 BMS 的 SOC
+    var socEst = modelSoc(st);
     var socKwh = est ? n(est.leftKwh, 0) : 0;
     var socFloor = est ? n(est.floorSoc, 0) : 0;
     var battV = n(st.battery && st.battery.voltage, 0);
@@ -1292,6 +1314,7 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
         id: "probe-" + pick.key,
         rect: [plot[0], plot[1], plot[2], plot[3]],
         fill: "#00000000",
+        probe: true,
         hit: { action: "probe" }
     });
 
@@ -1347,7 +1370,7 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
         if (!selD || pool.indexOf(selD) < 0) selD = pool.length ? pool[pool.length - 1] : 1;
 
         // 点在滚筒之外的空白处就收起：先铺一层透明罩，滚筒画在它上面
-        nodes.push({ id: "dp-back", rect: [0, BODY_Y, W, VIEW - BODY_Y], fill: "#00000000", hit: { action: "dclose" } });
+        nodes.push({ id: "dp-back", rect: [0, BODY_Y, W, detailH - BODY_Y], fill: "#00000000", hit: { action: "dclose" } });
         // 罩子盖住了日期条，把这两格重新铺回去，免得开着滚筒点不到「今天」
         nodes.push({ id: "date-open2", rect: [chipX + 28, chipY, chipW - 28, chipH], r: 7, fill: "#00000000", hit: { action: "dopen" } });
         nodes.push({ id: "date-today2", rect: [chipX, chipY, 30, chipH], r: 5, fill: "#00000000", hit: { action: "day-now" } });
@@ -1402,10 +1425,13 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
         if (cols[1].sel > 0 || cols[2].sel > 0 || cols[0].sel > 0) nodes.push({ id: "pk-f1", rect: [popX + 1, popY, popW - 2, padTop + 16], fill: { linear: [[0, popY], [0, popY + padTop + 16]], stops: [[0, "#181A1EF2"], [1, "#181A1E00"]] } });
         if (cols[1].sel < cols[1].vals.length - 1 || cols[2].sel < cols[2].vals.length - 1) nodes.push({ id: "pk-f2", rect: [popX + 1, popY + popH - padTop - 16, popW - 2, padTop + 16], fill: { linear: [[0, popY + popH - padTop - 16], [0, popY + popH]], stops: [[0, "#181A1E00"], [1, "#181A1EF2"]] } });
     }
+    // 详情页内容到底就到曲线刻度那一行（约 340），下面没有东西，
+    // 高度按内容收，别跟着首页拉成 544 那么长。
+    var detailH = BODY_Y + 295;
     return {
-        height: VIEW,
+        height: detailH,
         nodes: [{
-            clip: [0, 0, W, VIEW],
+            clip: [0, 0, W, detailH],
             group: nodes
         }]
     };
@@ -1448,7 +1474,7 @@ function mix(c1, c2, k) {
 // ---------------------------------------------------------------- 摘要
 function summaryText(st) {
     if (!st) return { state: "offline", label: "光伏", summary: "本机桥未连接", tags: ["未连接"] };
-    var soc = Math.round(n((st.battery && st.battery.socEst && st.battery.socEst.soc) || (st.battery && st.battery.soc), 0));
+    var soc = Math.round(modelSoc(st));
     var pv = n(st.pv && st.pv.power, 0) / 1000;
     var load = n(st.load && st.load.powerKw, 0);
     var grid = n(st.grid && st.grid.powerKw, 0);
@@ -1504,9 +1530,7 @@ function supplyNow(st) {
     var grid = n(st.grid && st.grid.powerKw, 0);
     var dc = !!(st.battery && st.battery.source === "dc");
     var batt = dc ? n(st.battery.powerKw, 0) : deadband(load - pv + grid);
-    var soc = n(st.battery && st.battery.socEst && st.battery.socEst.soc, -1);
-    if (!(soc >= 0)) soc = n(st.battery && st.battery.soc, 0);
-    soc = clamp(soc, 0, 100);
+    var soc = modelSoc(st);
     var buy = Math.max(0, -grid);
     var dis = Math.max(0, batt);
     var charge = Math.max(0, -batt);
@@ -1777,8 +1801,9 @@ function action(input) {
         probeAt = 0;
     } else if (id.indexOf("probe") === 0) {
         var at = id.indexOf("@");
+        // 宿主发回来的是「指针在热区里的横向比例 0~1」，不是秒；乘一天换成时间轴上的秒
         var t2 = at >= 0 ? Number(id.slice(at + 1)) : NaN;
-        probe = (at >= 0 && isFinite(t2) && t2 >= 0) ? t2 : null;
+        probe = (at >= 0 && isFinite(t2) && t2 >= 0) ? t2 * 86400 : null;
         probeAt = probe === null ? 0 : Date.now();
     }
     return {
