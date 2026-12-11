@@ -31,9 +31,9 @@ use std::{
 // 一屏画布的绘制预算。上百节点、带图带文字、还带流动画的场景一帧就要十几毫秒，
 // 4ms 那种预算会一直判超时：画面停在缓存帧、点了没反应。
 // 给到 16ms（60 帧线），仍超时就先画缓存帧，但命中结果不再丢（见 plugin_canvas_motion）。
-const FRAME_BUDGET: Duration = Duration::from_millis(16);
+const FRAME_BUDGET: Duration = Duration::from_millis(80);
 /// 连续超时多少次才彻底放弃重建（改用缓存帧一直画）。插件每来一帧新画布都会清零计数。
-const FRAME_FAILURES: u8 = 12;
+const FRAME_FAILURES: u8 = 60;
 const CACHE_LIMIT: usize = 8;
 
 #[derive(Clone, Copy, PartialEq)]
