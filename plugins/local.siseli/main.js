@@ -1348,6 +1348,11 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
     // 热区比药丸大一圈，点偏一点也算点到「今天」
     nodes.push({ id: "date-today", rect: [chipX, chipY, 30, chipH], r: 5, fill: "#00000000", hit: { action: "day-now" } });
 
+    // 详情页内容到底就到曲线刻度那一行（约 340），下面没有东西，高度按内容收，
+    // 别跟着首页拉成 544 那么长。声明必须在滚筒遮罩之前：dp-back 要用它算高度，
+    // 写在后面会被 var 提升成 undefined，遮罩高度变 NaN，整页画布校验直接失败。
+    var detailH = BODY_Y + 295;
+
     if (dOpen) {
         // 三列滚筒：年 / 月 / 日 各自滚，改年或月之后日会自动收到合法范围
         var dayAll = [];
@@ -1425,9 +1430,6 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
         if (cols[1].sel > 0 || cols[2].sel > 0 || cols[0].sel > 0) nodes.push({ id: "pk-f1", rect: [popX + 1, popY, popW - 2, padTop + 16], fill: { linear: [[0, popY], [0, popY + padTop + 16]], stops: [[0, "#181A1EF2"], [1, "#181A1E00"]] } });
         if (cols[1].sel < cols[1].vals.length - 1 || cols[2].sel < cols[2].vals.length - 1) nodes.push({ id: "pk-f2", rect: [popX + 1, popY + popH - padTop - 16, popW - 2, padTop + 16], fill: { linear: [[0, popY + popH - padTop - 16], [0, popY + popH]], stops: [[0, "#181A1E00"], [1, "#181A1EF2"]] } });
     }
-    // 详情页内容到底就到曲线刻度那一行（约 340），下面没有东西，
-    // 高度按内容收，别跟着首页拉成 544 那么长。
-    var detailH = BODY_Y + 295;
     return {
         height: detailH,
         nodes: [{
@@ -1801,9 +1803,10 @@ function action(input) {
         probeAt = 0;
     } else if (id.indexOf("probe") === 0) {
         var at = id.indexOf("@");
-        // 宿主发回来的是「指针在热区里的横向比例 0~1」，不是秒；乘一天换成时间轴上的秒
+        // 宿主发回来的是「指针在热区里的横向比例 0~1」。nearestIdx 拿它跟 ts[i]/86400 比，
+        // 所以这里必须保持 0~1 原样，转换成秒会让竖线死贴最右端、完全不跟手。
         var t2 = at >= 0 ? Number(id.slice(at + 1)) : NaN;
-        probe = (at >= 0 && isFinite(t2) && t2 >= 0) ? t2 * 86400 : null;
+        probe = (at >= 0 && isFinite(t2) && t2 >= 0) ? clamp(t2, 0, 1) : null;
         probeAt = probe === null ? 0 : Date.now();
     }
     return {
