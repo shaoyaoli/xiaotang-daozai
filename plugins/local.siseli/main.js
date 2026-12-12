@@ -12,7 +12,7 @@ var TAB_H = 50;
 var TAB_GAP = 5;
 var BODY_Y = TAB_H + 7;
 var BODY_H = 291;
-var VIEW = 580;
+var VIEW = 710;
 
 // 系统性能页的取色（src/performance_ui.rs 的常量，原样搬过来）
 var SURFACE = "#181A1E";
@@ -890,9 +890,10 @@ function homeNodes(nodes, o) {
         if (c !== 1) nodes.push({ text: "kW", at: [cx + 11 + estimate(cells[c][1], 14, 700) + 2, cy + 33], size: 6.8, fill: FAINT });
     }
 
-    // ---- 发电量 + 日/月/年
-    var gy = cy + ch + 16;                       // 446：给「日/月/年」和卡片之间留一口气
+    // ---- 发电量：日/月/年 + 柱状图 + 峰值/日均
+    var gy = cy + ch + 14;                       // 444：给「日/月/年」和卡片之间留一口气
     nodes.push({ text: "发电量", at: [2, gy], size: 8, fill: MUTED });
+    nodes.push({ text: o.hint || "", at: [46, gy], size: 7.4, fill: FAINT });
     var segs = [["d", "日"], ["m", "月"], ["y", "年"]];
     for (var s = 0; s < segs.length; s++) {
         var sx = 296 + s * 30, onS = o.esel === segs[s][0];
@@ -900,27 +901,109 @@ function homeNodes(nodes, o) {
             id: "esel-" + segs[s][0], rect: [sx, gy - 11, 24, 16], fill: "#00000000",
             hit: { action: "esel-" + segs[s][0] }
         });
+        if (onS) nodes.push({ rect: [sx + 2, gy - 10, 20, 15], r: 5, fill: a(C_PV, 0.14) });
         nodes.push({
             text: segs[s][1], at: [sx + 12, gy], size: 9.5, align: "center",
             weight: onS ? 700 : 400, fill: onS ? INK : FAINT
         });
-        if (onS) nodes.push({ line: [sx + 4, gy + 5, sx + 20, gy + 5], stroke: a(C_PV, 0.9), width: 1.6, cap: "round" });
+        if (onS) nodes.push({ line: [sx + 5, gy + 5, sx + 19, gy + 5], stroke: a(C_PV, 0.9), width: 1.6, cap: "round" });
     }
-    nodes.push({ text: o.bigLabel, at: [2, gy + 28], size: 20, weight: 700, fill: INK });
-    nodes.push({ text: "kWh", at: [6 + estimate(o.bigLabel, 20, 700), gy + 28], size: 7.6, fill: MUTED });
-    nodes.push({ text: o.sub, at: [2, gy + 42], size: 7.2, fill: FAINT, max_width: W - 4 });
+    nodes.push({ text: o.bigLabel, at: [2, gy + 30], size: 21, weight: 700, fill: INK });
+    var bigW = estimate(o.bigLabel, 21, 700);
+    nodes.push({ text: "kWh", at: [6 + bigW, gy + 30], size: 7.6, fill: MUTED });
+    // 环比徽章：只在本月视图且上月有可比数据时出现
+    if (o.momText) {
+        var mc = o.momUp ? "#45D35F" : HOT;
+        var mtw = estimate(o.momText, 7.6, 700);
+        nodes.push({ rect: [W - 2 - mtw - 10, gy + 20, mtw + 10, 14], r: 5, fill: a(mc, 0.14) });
+        nodes.push({
+            text: o.momText, at: [W - 2 - 5, gy + 30], size: 7.6, weight: 700,
+            align: "right", fill: mix(mc, INK, 0.35)
+        });
+    }
+    nodes.push({ text: o.sub, at: [2, gy + 44], size: 7.2, fill: FAINT, max_width: W - 4 });
 
-    // ---- 电费
-    var fy = gy + 50;                            // 496：电费区位置不动，免得整页超高
-    nodes.push({ line: [0, fy, W, fy], stroke: GRID, width: 1 });
-    var costs = [["今日", o.costDay], ["本月", o.costMonth], ["近 31 天", o.costAll]];
-    for (var k = 0; k < costs.length; k++) {
-        var kx = k * 129;
-        if (k) nodes.push({ line: [kx - 8, fy + 6, kx - 8, fy + 30], stroke: GRID, width: 1 });
-        nodes.push({ text: costs[k][0], at: [kx + 2, fy + 14], size: 7.2, fill: FAINT });
-        nodes.push({ text: money(costs[k][1]), at: [kx + 2, fy + 31], size: 13, weight: 700, fill: INK });
+    // ---- 柱状图：日=近两周 / 月=本月逐日 / 年=今年逐月
+    var bars = o.bars || [];
+    var bx = 2, bw0 = W - 4, bh = 54;
+    var byTop = gy + 56, byBase = byTop + bh;
+    nodes.push({ line: [bx, byBase, bx + bw0, byBase], stroke: GRID, width: 1 });
+    var bmax = 0.01;
+    for (var bi = 0; bi < bars.length; bi++) bmax = Math.max(bmax, n(bars[bi].v, 0));
+    var gapB = bars.length > 20 ? 1.6 : (bars.length > 8 ? 3 : 10);
+    var bwid = Math.min(46, Math.max(1.6, (bw0 - gapB * Math.max(0, bars.length - 1)) / Math.max(1, bars.length)));
+    var peakIdx = -1;
+    for (var bj = 0; bj < bars.length; bj++) {
+        if (barPeakOf(bars, bj)) peakIdx = bj;
     }
-    nodes.push({ text: o.saveText, at: [2, fy + 44], size: 7.2, fill: a("#45D35F", 0.85), max_width: W - 4 });
+    function barPeakOf(arr, idx) {
+        var v = n(arr[idx].v, 0);
+        for (var z = 0; z < arr.length; z++) if (n(arr[z].v, 0) > v + 0.001) return false;
+        return v > 0.01;
+    }
+    for (var bk = 0; bk < bars.length; bk++) {
+        var br = bars[bk], bval = n(br.v, 0);
+        var hh = Math.max(1.4, bval / bmax * (bh - 6));
+        var px0 = bx + bk * (bwid + gapB);
+        var isNow = !!br.today;
+        if (br.empty) {
+            // 没归档的月份：只留一根底槽，不冒充成 0 发电
+            nodes.push({ rect: [px0, byBase - 3, bwid, 3], r: 1.5, fill: "#262A31" });
+        } else {
+            nodes.push({
+                rect: [px0, byBase - hh, bwid, hh], r: Math.min(2.4, bwid / 2),
+                fill: isNow ? C_PV : a(C_PV, 0.38)
+            });
+            if (isNow) nodes.push({ rect: [px0, byBase - hh, bwid, Math.min(3, hh)], r: 1.5, fill: mix(C_PV, "#FFFFFF", 0.45) });
+            // 最高那根标数值，其余不标，免得 31 根柱子糊成一片
+            if (bk === peakIdx && bwid >= 6) {
+                nodes.push({
+                    text: bval.toFixed(1), at: [px0 + bwid / 2, byBase - hh - 4], size: 7,
+                    align: "center", fill: mix(C_PV, INK, 0.4)
+                });
+            }
+        }
+        // 横轴标签：一屏能放下就全标，太密时按间隔挑
+        var showLab = bars.length <= 14 || bk === 0 || bk === bars.length - 1 || (bk % Math.ceil(bars.length / 6) === 0);
+        if (showLab) {
+            var lab = o.barUnit === "月" ? (br.label || "").replace(" 月", "") : br.d.slice(3, 5);
+            nodes.push({
+                text: lab, at: [px0 + bwid / 2, byBase + 10], size: 6.6,
+                align: "center", fill: isNow ? mix(C_PV, INK, 0.3) : (br.empty ? "#3A3F47" : FAINT)
+            });
+        }
+    }
+    // ---- 电费：本月 / 今日 / 日均 / 预计月末，四格 + 一行明细
+    var fy = byBase + 30;
+    nodes.push({ line: [0, fy, W, fy], stroke: GRID, width: 1 });
+    nodes.push({ text: "电费", at: [2, fy + 14], size: 8, fill: MUTED });
+    nodes.push({ text: "电价 ¥" + (o.price || 0).toFixed(2) + "/kWh · 上月 " + money(o.costPrev), at: [W - 2, fy + 14], size: 7.2, align: "right", fill: FAINT });
+    var costs = [
+        ["本月", o.costMonth, true],
+        ["今日", o.costDay, false],
+        ["日均", o.costMonth / Math.max(1, o.monthDays || 1), false],
+        ["预计月末", o.costForecast, false]
+    ];
+    for (var k = 0; k < costs.length; k++) {
+        var kx = k * 96, ky = fy + 22;
+        if (k) nodes.push({ line: [kx - 6, ky + 3, kx - 6, ky + 30], stroke: GRID, width: 1 });
+        nodes.push({ text: costs[k][0], at: [kx + 2, ky + 8], size: 7, fill: FAINT });
+        nodes.push({
+            text: money(costs[k][1]), at: [kx + 2, ky + 26], size: 12.5, weight: 700,
+            fill: costs[k][2] ? INK : mix(INK, MUTED, 0.35)
+        });
+    }
+    // ---- 供电结构条：绿=自用发电顶掉的电，灰=从电网买的电，长度按本月用电总量
+    var barY = fy + 54, barH = 5;
+    var useTot = Math.max(0.01, n(o.loadMonth, 0));
+    var ownFrac = clamp(n(o.selfKwh, 0) / useTot, 0, 1);
+    nodes.push({ rect: [2, barY, W - 4, barH], r: 2.5, fill: "#FFFFFF10" });
+    if (ownFrac > 0.002) nodes.push({ rect: [2, barY, Math.max(1.5, (W - 4) * ownFrac), barH], r: 2.5, fill: a("#45D35F", 0.72) });
+    nodes.push({
+        text: "本月买电 " + fmtKwh(o.buyMonth) + " kWh（每天 " + fmtKwh(o.dayAvg) + "）· 自给 " + Math.round(ownFrac * 100) + "%",
+        at: [2, fy + 72], size: 7.2, fill: FAINT, max_width: W - 4
+    });
+    nodes.push({ text: o.saveText, at: [2, fy + 84], size: 7.2, fill: a("#45D35F", 0.85), max_width: W - 4 });
 
     // ---- 调试四开关：状态 / 日夜 / 天气 / SOC，点一下往后切，也可以滚轮上下
     var chipY = VIEW - 26, chipH = 22, chipGap = 4, chipX = 6;
@@ -939,7 +1022,15 @@ function homeNodes(nodes, o) {
         });
         nodes.push({ text: cp.k, at: [ccx + 9, chipY + 14], size: 7, fill: FAINT });
         nodes.push({ text: cp.v, at: [ccx + 33, chipY + 14], size: 9.5, weight: 700, fill: cp.on ? mix(cp.c, INK, 0.5) : INK });
-        nodes.push({ text: "⇅", at: [ccx + chipW - 10, chipY + 14], size: 8.5, align: "right", fill: a(cp.c, cp.on ? 0.85 : 0.5) });
+        // 上下箭头：竖杆 + 三角头（原来是字符 ⇅，宿主字体缺字形会画成方块）
+        var ac = a(cp.c, cp.on ? 0.85 : 0.4);
+        var ax0 = ccx + chipW - 12, ay0 = chipY + 6;
+        nodes.push({ line: [ax0, ay0 + 1.6, ax0, ay0 + 9.6], stroke: ac, width: 1 });
+        nodes.push({ line: [ax0 - 2.4, ay0 + 4, ax0, ay0 + 1.6], stroke: ac, width: 1, cap: "round" });
+        nodes.push({ line: [ax0, ay0 + 1.6, ax0 + 2.4, ay0 + 4], stroke: ac, width: 1, cap: "round" });
+        nodes.push({ line: [ax0 + 4, ay0 + 2, ax0 + 4, ay0 + 10], stroke: ac, width: 1 });
+        nodes.push({ line: [ax0 + 1.6, ay0 + 7.6, ax0 + 4, ay0 + 10], stroke: ac, width: 1, cap: "round" });
+        nodes.push({ line: [ax0 + 4, ay0 + 10, ax0 + 6.4, ay0 + 7.6], stroke: ac, width: 1, cap: "round" });
         nodes.push({
             id: cp.id, rect: [ccx, chipY, chipW, chipH], r: 8, fill: "#00000000",
             hit: { action: cp.id }
@@ -1442,64 +1533,124 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel, simF, simD, 
         daysPlus.sort(function (x, y) { return x.d < y.d ? -1 : (x.d > y.d ? 1 : 0); });
 
         var mmNow = todayMd ? todayMd.slice(0, 2) : "";
+        // 上一个月（跨年时 01 的上一个月是 12）
+        var mpNum = Number(mmNow) - 1;
+        if (!(mpNum >= 1)) mpNum = 12;
+        var mmPrev = (mpNum < 10 ? "0" : "") + mpNum;
         var monthLoad2 = 0, monthBuy2 = 0, allLoad2 = 0, allBuy2 = 0;
-        var bars = [], hint = "";
+        var prevLoad2 = 0, prevBuy2 = 0, prevPv2 = 0, prevDays = 0, monthDays = 0;
+        var monthList = [], prevList = [];
         for (var mi2 = 0; mi2 < daysPlus.length; mi2++) {
-            allLoad2 += daysPlus[mi2].load;
-            allBuy2 += daysPlus[mi2].buy;
-            if (!mmNow || daysPlus[mi2].d.slice(0, 2) === mmNow) {
-                monthLoad2 += daysPlus[mi2].load;
-                monthBuy2 += daysPlus[mi2].buy;
+            var dp = daysPlus[mi2];
+            // 归档里「今天」只有半截，整天口径一律用实时积分顶掉，别让今天看着比昨天小一半
+            var isT = !!todayMd && dp.d === todayMd;
+            dp.v = isT ? day : dp.v;
+            dp.load = isT ? dayLoad : dp.load;
+            dp.buy = isT ? dayBuy : dp.buy;
+            dp.today = isT;
+            allLoad2 += dp.load;
+            allBuy2 += dp.buy;
+            if (!mmNow || dp.d.slice(0, 2) === mmNow) {
+                monthLoad2 += dp.load; monthBuy2 += dp.buy; monthDays++;
+                monthList.push(dp);
+            } else if (dp.d.slice(0, 2) === mmPrev) {
+                prevLoad2 += dp.load; prevBuy2 += dp.buy; prevPv2 += dp.v; prevDays++;
+                prevList.push(dp);
             }
         }
+
+        // 柱状图：日=近两周逐日，月=本月逐日，年=今年 12 个月（没归档的月留空槽）
+        var bars = [], hint = "", barUnit = "日";
         if (esel === "m") {
-            for (var mb = 0; mb < daysPlus.length; mb++) if (!mmNow || daysPlus[mb].d.slice(0, 2) === mmNow) bars.push(daysPlus[mb]);
-            hint = "本月逐日";
+            bars = monthList;
+            hint = "本月逐日 · " + monthDays + " 天";
+            barUnit = "日";
         } else if (esel === "y") {
-            var byMonth = {}, mKeys = [];
+            var byMonth = {}, mHit = 0;
             for (var yb = 0; yb < daysPlus.length; yb++) {
                 var mk = daysPlus[yb].d.slice(0, 2);
-                if (mKeys.indexOf(mk) < 0) mKeys.push(mk);
+                if (byMonth[mk] === undefined) mHit++;
                 byMonth[mk] = (byMonth[mk] || 0) + daysPlus[yb].v;
             }
-            mKeys.sort();
-            for (var yk = 0; yk < mKeys.length; yk++) bars.push({ d: mKeys[yk] + " 月", v: byMonth[mKeys[yk]] });
-            hint = "今年逐月";
+            for (var ym = 1; ym <= 12; ym++) {
+                var mmk = (ym < 10 ? "0" : "") + ym;
+                bars.push({
+                    d: mmk + "-01", label: ym + " 月",
+                    v: byMonth[mmk] || 0,
+                    empty: byMonth[mmk] === undefined,
+                    today: mmk === mmNow && byMonth[mmk] !== undefined
+                });
+            }
+            hint = "今年逐月 · 归档 " + mHit + "/12 月";
+            barUnit = "月";
         } else {
             bars = daysPlus.slice(Math.max(0, daysPlus.length - 14));
             hint = "近 " + bars.length + " 天";
         }
 
-        var bigLabel, sub;
-        if (esel === "m") {
-            bigLabel = fmtKwh(month);
-            sub = "本月用电 " + fmtKwh(monthLoad2 + dayLoad) + " · 买电 " + fmtKwh(monthBuy2 + dayBuy) + " kWh";
-        } else if (esel === "y") {
-            bigLabel = fmtKwh(n(st.energy && st.energy.year, total));
-            sub = "今年买电 " + fmtKwh(allBuy2 + dayBuy) + " kWh · 自用 " + fmtKwh(allLoad2 + dayLoad - allBuy2 - dayBuy);
-        } else {
-            bigLabel = fmtKwh(day);
-            sub = "当日用电 " + fmtKwh(dayLoad) + " · 买电 " + fmtKwh(dayBuy) + " kWh";
+        // 柱状图自身统计：最高的一根、归档合计、发电自用率
+        var barPeak = null, barSum = 0, barCnt = 0;
+        for (var bp = 0; bp < bars.length; bp++) {
+            if (bars[bp].empty) continue;
+            var bv0 = n(bars[bp].v, 0);
+            barSum += bv0; barCnt++;
+            if (!barPeak || bv0 > n(barPeak.v, 0)) barPeak = bars[bp];
+        }
+        var barAvg = barCnt ? barSum / barCnt : 0;
+        var peakLabel = barPeak ? (barUnit === "月" ? barPeak.label : barPeak.d) : "--";
+        // 自用率 = 自发自用的电 ÷ 发电，发电太小的时候算不出来，就显示破折号
+        function selfUse(gen, ld, buy) {
+            if (!(gen > 0.3)) return "--";
+            var own = Math.max(0, Math.min(gen, ld - buy));
+            return Math.round(own / gen * 100) + "%";
         }
 
-        var flow = "光伏 " + fmtKw(pvKw) + " → 负载 " + fmtKw(loadKw);
+        var bigLabel, sub, momText = "", momUp = false;
+        if (esel === "m") {
+            bigLabel = fmtKwh(month);
+            sub = "用电 " + fmtKwh(monthLoad2) + " · 买电 " + fmtKwh(monthBuy2) + " · 自用率 " + selfUse(month, monthLoad2, monthBuy2);
+            var curAvg = monthDays ? month / monthDays : 0;
+            var prevAvg = prevDays ? prevPv2 / prevDays : 0;
+            if (prevAvg > 0.05 && curAvg > 0) {
+                var mom = (curAvg / prevAvg - 1) * 100;
+                momText = "环比 " + (mom >= 0 ? "+" : "") + mom.toFixed(0) + "%";
+                momUp = mom >= 0;
+            }
+        } else if (esel === "y") {
+            bigLabel = fmtKwh(barSum);
+            sub = "归档 " + barCnt + " 个月 · 买电 " + fmtKwh(allBuy2) + " · 自用率 " + selfUse(barSum, allLoad2, allBuy2)
+                + " · 最高 " + (peakLabel || "--");
+        } else {
+            bigLabel = fmtKwh(day);
+            sub = "用电 " + fmtKwh(dayLoad) + " · 买电 " + fmtKwh(dayBuy) + " · 自用率 " + selfUse(day, dayLoad, dayBuy);
+        }
+
+var flow = "光伏 " + fmtKw(pvKw) + " → 负载 " + fmtKw(loadKw);
         if (Math.abs(battKw) > 0.02) flow += " · 电池 " + (battKw > 0 ? "放 " : "充 ") + Math.abs(battKw).toFixed(2);
         if (gridKw < -0.02) flow += " · 市电 " + (-gridKw).toFixed(2) + " kW";
         else if (gridKw > 0.02) flow += " · 余电 " + gridKw.toFixed(2) + " 上网";
 
         // 电费只按「从电网买进来的电」算；自用发电省下的钱单独给一行
-        var monthBuyAll = monthBuy2 + dayBuy, allBuyAll = allBuy2 + dayBuy;
-        var saveKwh = Math.max(0, (monthLoad2 + dayLoad) - monthBuyAll);
+        var saveKwh = Math.max(0, monthLoad2 - monthBuy2);
+        var nowD = new Date((Date.now() / 1000 + 8 * 3600) * 1000);
+        var dim = new Date(Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth() + 1, 0)).getUTCDate();
+        var perDayBuy = monthDays ? monthBuy2 / monthDays : 0;
         homeNodes(nodes, {
             st: st,
             pv: pvKw, batt: battKw, grid: gridKw, load: loadKw, soc: socEst,
             invT: invT, color: sp.color, label: sp.short, flowText: flow,
             esel: esel, bars: bars, hint: hint, bigLabel: bigLabel, sub: sub,
-            price: price,
+            price: price, momText: momText, momUp: momUp,
+            peakLabel: peakLabel, barAvg: barAvg, barUnit: barUnit,
             simF: simF || 0, simD: simD || 0, simW: simW || 0, simS: simS || 0,
             costDay: dayBuy * price,
-            costMonth: monthBuyAll * price,
-            costAll: allBuyAll * price,
+            costMonth: monthBuy2 * price,
+            costAll: allBuy2 * price,
+            costPrev: prevBuy2 * price,
+            costForecast: perDayBuy * dim * price,
+            buyMonth: monthBuy2, buyPrev: prevBuy2, dayAvg: perDayBuy,
+            loadMonth: monthLoad2, selfKwh: saveKwh,
+            daysInMonth: dim, monthDays: monthDays,
             saveText: "本月自用发电抵 " + money(saveKwh * price) + "（" + fmtKwh(saveKwh) + " kWh 没跟电网买）"
         });
         return { height: VIEW, nodes: [{ clip: [0, 0, W, VIEW], group: nodes }] };
