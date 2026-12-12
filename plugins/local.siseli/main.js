@@ -12,7 +12,7 @@ var TAB_H = 50;
 var TAB_GAP = 5;
 var BODY_Y = TAB_H + 7;
 var BODY_H = 291;
-var VIEW = 544;
+var VIEW = 580;
 
 // 系统性能页的取色（src/performance_ui.rs 的常量，原样搬过来）
 var SURFACE = "#181A1E";
@@ -340,21 +340,23 @@ function hLink(nodes, ax, ay, bx, by, frac, color, on) {
 // 电池用抠好的 20 档玻璃罐贴图，液面 = SOC。
 var SCENE_Y = BODY_Y;      // 57
 var SCENE_H = 300;
-var JAR = [99, 78, 32, 44];   // 罐体贴图在场景里的矩形（从底图上裁下来的同一块）
+var JAR = [94.5, 77, 43, 59];   // 罐体贴图在场景里的矩形（从底图上裁下来的同一块）
 
 // 四条线：d 是画出来的路径，pts 是跑光包用的折线（grid 那段圆弧用手工采样）
 var WIRES = [
-    { k: "pv", d: "M261 118 L261 137", pts: [[261, 118], [261, 137]], dash: [5, 4], w: 1.6, c: C_PV },
+    // 光伏：从光伏板底下出来，贴着檐口顺着屋面走到机箱上方，再往下引进机箱（光包方向 = 板 → 机箱）
+    { k: "pv", d: "M235 93 L260 108 L260 137",
+      pts: [[235, 93], [260, 108], [260, 137]], dash: null, w: 1.3, c: C_PV },
     {
         k: "grid", d: "M338 49 Q332 86 322 104 L276 104 L276 137",
         pts: [[338, 49], [334.7, 66], [331, 81], [326.7, 94], [322, 104],
             [305, 104], [290, 104], [276, 104], [276, 137]],
-        dash: null, w: 1.6, c: C_GRID
+        dash: null, w: 1.3, c: C_GRID
     },
-    { k: "batt", d: "M117 124 L117 130 L246 130 L246 155 L250 155",
-      pts: [[117, 124], [117, 130], [246, 130], [246, 155], [250, 155]], dash: [4, 3], w: 1.6, c: C_BATT },
-    { k: "load", d: "M261 163 L261 168 L245 168 L245 172", pts: [[261, 163], [261, 168], [245, 168], [245, 172]], dash: null, w: 1.6, c: C_LOAD },
-    { k: "load", d: "M238 190 L214 190", pts: [[238, 190], [214, 190]], dash: null, w: 1.6, c: C_LOAD }
+    { k: "batt", d: "M116 137 L116 142 L246 142 L246 155 L250 155",
+      pts: [[116, 137], [116, 142], [246, 142], [246, 155], [250, 155]], dash: null, w: 1.3, c: C_BATT },
+    { k: "load", d: "M261 163 L261 168 L245 168 L245 172", pts: [[261, 163], [261, 168], [245, 168], [245, 172]], dash: null, w: 1.3, c: C_LOAD },
+    { k: "load", d: "M238 190 L214 190", pts: [[238, 190], [214, 190]], dash: null, w: 1.3, c: C_LOAD }
 ];
 
 function cumOf(pts) {
@@ -396,7 +398,9 @@ function triNode(nodes, id, x, y, ang, pts, fill) {
 // 流光每 100ms 才重算一次位置，单靠这个频率看着就是一跳一跳的。
 // 给每个光包一个稳定 id + animate：宿主拿上一帧的位置线性插到这一帧，
 // 按屏幕刷新率补中间帧，看起来就是连续流动，不用把插件刷新率堆到 60fps。
-var FLOW_ANIM = { ms: 100, ease: "linear" };
+// 宿主画布过渡时长下限是 120ms：低于它整张画布会被判非法（提示「插件画面有误」，
+// 并且这次动作连同 storage 一起被丢掉，表现就是点页签完全没反应）。所以这里不能写 100。
+var FLOW_ANIM = { ms: 120, ease: "linear" };
 
 // 每条线这一帧的流向：不向电网送电，市电只取不送
 function wireFlowOf(o) {
@@ -417,7 +421,7 @@ function wireNodes(nodes, o, t) {
         var p = WIRES[w], mag = fl[p.k].mag, active = mag > 0.05;
         var line = { path: p.d, stroke: p.c, width: p.w, cap: "round", opacity: active ? 1 : 0.42 };
         if (p.dash) line.dash = p.dash;
-        base.push({ path: p.d, stroke: "#060809", width: p.w + 1.8, cap: "round", opacity: 0.46 });
+        base.push({ path: p.d, stroke: "#060809", width: 3.1, cap: "round", opacity: 0.46 });
         base.push(line);
     }
     nodes.push({ group: base, translate: [0, SCENE_Y], scale: 1 });
@@ -426,23 +430,39 @@ function wireNodes(nodes, o, t) {
         var pw = WIRES[w], f = fl[pw.k], mag2 = f.mag;
         if (mag2 <= 0.05) continue;
         var cum = cumOf(pw.pts), L = cum[cum.length - 1];
-        var v = 34 + 70 * clamp(mag2 / 4, 0, 1);        // 功率越大跑得越快
+        // 流速全系统统一（像素/秒），不跟功率走。位置 = 固定速度 × 绝对时间，
+        // 功率一变速度就变的话，相位会整段重算 —— 读数每 100ms 抖一下，光包就跟着乱跳。
+        var v = 46;
         var br = 0.62 + 0.38 * clamp(mag2 / 3, 0, 1);   // 功率越大越亮
         var head = mix(pw.c, "#FFFFFF", 0.55);
 
         if (L < 20 || pw.pulse) {                        // 太短的一段：原地呼吸
             var mid = ptAt(pw.pts, cum, L * 0.5);
             var pulse = 0.34 + 0.34 * Math.sin(t * 2 * Math.PI / 1.6);
-            nodes.push({ id: "fp-" + pw.k + "-" + w, circle: [mid[0], SCENE_Y + mid[1], 2.6], fill: a(head, clamp(pulse * 1.7 * br, 0, 1)) });
+            nodes.push({ id: "fp-" + pw.k + "-" + w, circle: [mid[0], SCENE_Y + mid[1], 1.9], fill: a(head, clamp(pulse * 1.7 * br, 0, 1)) });
             continue;
         }
 
         var npk = Math.round(clamp(L / 50, 1, 4));
-        var blen = clamp(L * 0.5, 8, 19);
+        var blen = clamp(L * 0.25, 5, 10);
+        // 光包是「取模」循环跑的：跑到底会瞬间回到起点。宿主会把前后两帧按 id 线性插值，
+        // 于是每到接缝就会看见一个亮包从终点倒着窜回起点。这里在两端做平滑淡出，
+        // 让回窜发生在几乎看不见的时候。淡出宽度不能超过半条线长，短线的两端才真的能淡到 0。
+        var travel = Math.max(2, v * 0.14);
+        var edge = Math.min(L * 0.5, Math.max(blen * 1.3, travel * 1.35));
         for (var j = 0; j < npk; j++) {
-            var tag = "fl-" + pw.k + "-" + w + "-" + j;
-            var sh = (v * t + j * L / npk) % L;
+            // 每绕一整圈就换一个新 id：宿主是按 id 把前后两帧插值的，
+            // id 不变的话「跑到终点」和「回到起点」会被它连成一条倒着窜回来的动画。
+            // 换 id = 旧包直接消失、新包从头出现，两端本来就是淡到看不见的，接缝就看不出来了。
+            var ph = v * t + w * 23 + j * L / npk;
+            var cyc = Math.floor(ph / L);
+            var tag = "fl-" + pw.k + "-" + w + "-" + j + "-" + cyc;
+            var sh = ph - cyc * L;
             if (f.rev) sh = L - sh;
+            var env = clamp(Math.min(sh, L - sh) / edge, 0, 1);
+            env = env * env * (3 - 2 * env);          // smoothstep，进出都柔和
+            env = Math.pow(env, 1.7);                 // 再压一档：两端要暗到看不见，回绕才不露馅
+            if (env < 0.05) continue;
             var body = [], qs = [0, 0.21, 0.47, 0.74, 1.0], q;
             for (q = 0; q < qs.length; q++) {
                 var off = f.rev ? blen * qs[q] : -blen * qs[q];
@@ -450,23 +470,23 @@ function wireNodes(nodes, o, t) {
             }
             var d = "M";
             for (i = 0; i < body.length; i++) d += (i ? " L" : " ") + r1(body[i][0]) + " " + r1(SCENE_Y + body[i][1]);
-            nodes.push({ id: tag + "-g", path: d, stroke: head, width: 5.2, cap: "round", opacity: 0.20 * br, animate: FLOW_ANIM });
-            nodes.push({ id: tag + "-c", path: d, stroke: head, width: 2.5, cap: "round", opacity: 0.95 * br, animate: FLOW_ANIM });
+            nodes.push({ id: tag + "-g", path: d, stroke: head, width: 3.4, cap: "round", opacity: 0.22 * br * env, animate: FLOW_ANIM });
+            nodes.push({ id: tag + "-c", path: d, stroke: head, width: 1.9, cap: "round", opacity: 0.95 * br * env, animate: FLOW_ANIM });
             for (i = 2; i < body.length; i++) {
                 nodes.push({
                     id: tag + "-t" + i,
-                    circle: [body[i][0], SCENE_Y + body[i][1], 1.5],
-                    fill: a(head, [0, 0, 0.55, 0.32, 0.15][i] * br),
+                    circle: [body[i][0], SCENE_Y + body[i][1], 1.0],
+                    fill: a(head, [0, 0, 0.55, 0.32, 0.15][i] * br * env),
                     animate: FLOW_ANIM
                 });
             }
             var hp = ptAt(pw.pts, cum, sh);
             var tp = f.rev ? ptAt(pw.pts, cum, sh + 1.5) : ptAt(pw.pts, cum, sh - 1.5);
             var ang = Math.atan2(hp[1] - tp[1], hp[0] - tp[0]);
-            nodes.push({ id: tag + "-h", circle: [hp[0], SCENE_Y + hp[1], 4.2], fill: "#060809", opacity: 0.34, animate: FLOW_ANIM });
-            triNode(nodes, tag + "-a0", hp[0], SCENE_Y + hp[1], ang, [[-2.2, -2.5], [-2.2, 2.5], [3.0, 0]], "#06080999");
-            triNode(nodes, tag + "-a1", hp[0], SCENE_Y + hp[1], ang, [[-1.4, -1.9], [-1.4, 1.9], [2.3, 0]], head);
-            triNode(nodes, tag + "-a2", hp[0], SCENE_Y + hp[1], ang, [[-1.1, -1.3], [-1.1, 1.3], [1.6, 0]], "#FFFFFFEB");
+            nodes.push({ id: tag + "-h", circle: [hp[0], SCENE_Y + hp[1], 3.0], fill: "#060809", opacity: 0.34 * env, animate: FLOW_ANIM });
+            triNode(nodes, tag + "-a0", hp[0], SCENE_Y + hp[1], ang, [[-1.7, -1.9], [-1.7, 1.9], [2.3, 0]], a("#060809", 0.45 * env));
+            triNode(nodes, tag + "-a1", hp[0], SCENE_Y + hp[1], ang, [[-1.1, -1.5], [-1.1, 1.5], [1.8, 0]], head);
+            triNode(nodes, tag + "-a2", hp[0], SCENE_Y + hp[1], ang, [[-0.9, -1.1], [-0.9, 1.1], [1.3, 0]], "#FFFFFFEB");
         }
     }
 }
@@ -484,7 +504,7 @@ function wxOf(st) {
     } else if (code <= 1) { bg = "sunny"; label = "晴"; }
     else if (code === 2) { bg = "cloudy"; label = "多云"; }
     else if (code === 3) { bg = "overcast"; label = "阴"; }
-    else if (code === 45 || code === 48) { bg = "overcast"; fx = "fog"; label = "雾"; }
+    else if (code === 45 || code === 48) { bg = "overcast"; label = "阴"; }   // 雾按阴天画，不做任何叠加特效
     else if (code === 68 || code === 69) { bg = "snow"; fx = "sleet"; label = "雨夹雪"; }
     else if (code >= 71 && code <= 77) { bg = "snow"; fx = "snow"; label = "雪"; }
     else if (code === 85 || code === 86) { bg = "snow"; fx = "snow"; label = "阵雪"; }
@@ -494,54 +514,317 @@ function wxOf(st) {
         fx = temp <= 2.5 ? "sleet" : "rain";
         label = fx === "sleet" ? "雨夹雪" : "雨";
     }
-    return { file: "art/wx_" + bg + (night ? "_night" : "") + ".png", fx: fx, night: night, label: label };
+    return { file: "art/wx_" + bg + (night ? "_night" : "") + ".png", fx: fx, night: night, label: label, bg: bg };
 }
 
-function hash(i, salt) {
-    var x = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453;
+// ---- 天气特效：参数照早先那版预览（gen_wx3.py 的 v3b）原样搬，不再自己改数值
+// 雨：四层视差 —— 远/中/近 + 极近虚焦长丝，只靠线长、粗细、透明度区分景深；
+//     单滴就是一条"曝光条纹"，不画圆头水珠；整片雨同时受 2.6s 阵风、3.1s 倾角两条周期调制。
+// 雪：三层同心圆（外圈只有核心的 16% 透明度）+ 4 颗散景大团，横向用正弦摆动。
+// 宿主会按 node id 在前后两帧之间插值，所以每颗雨雪都沿自己的轨迹连续走；绕完一圈换新 id，
+// 不然回卷那一帧会被连成"往回飞"的动画。
+function mkRnd(seed) {
+    var s = (seed >>> 0) || 1;
+    return function () {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        return s / 4294967296;
+    };
+}
+
+// 每层：条数、线长区间、线宽区间、透明度区间、颜色、是否带头部水珠、速度基准、远近层级(0=最远)
+// 五层由远到近：远的短细淡慢，近的长粗亮快，形成明显纵深
+var WX_RAIN_L = [
+    [112, [7, 14], [0.26, 0.40], [0.072, 0.112], "#9DB0C0", 0, 32, 0],
+    [84, [14, 26], [0.34, 0.50], [0.115, 0.190], "#B2C5D3", 0, 44, 1],
+    [52, [26, 44], [0.44, 0.62], [0.155, 0.245], "#C6D8E3", 1, 58, 2],
+    [24, [44, 70], [0.58, 0.82], [0.195, 0.300], "#D8E7F0", 1, 74, 3],
+    [8, [74, 108], [0.72, 1.02], [0.150, 0.240], "#E8F2F9", 1, 92, 4]
+];
+var WX_RAIN = [], WX_SNOW = [];
+var GY0 = 286;                                  // 湿地面线：雨丝到这里就算落地
+// 屋面轮廓（场景局部坐标）：屋顶上方的雨落在屋面并溅起，不再直接穿到地面
+var ROOF_PTS = [[58, 152], [88, 137], [118, 126], [150, 119], [188, 113], [226, 108],
+    [262, 111], [292, 120], [322, 132], [340, 140]];
+function roofAt(x) {
+    var n = ROOF_PTS.length;
+    if (x < ROOF_PTS[0][0] || x > ROOF_PTS[n - 1][0]) return -1;
+    for (var q = 1; q < n; q++) {
+        if (x <= ROOF_PTS[q][0]) {
+            var a1 = ROOF_PTS[q - 1], a2 = ROOF_PTS[q];
+            var f = (x - a1[0]) / (a2[0] - a1[0]);
+            return a1[1] + (a2[1] - a1[1]) * f;
+        }
+    }
+    return -1;
+}
+(function () {
+    var r = mkRnd(7), li, i, j, arr, len, L;
+    for (li = 0; li < WX_RAIN_L.length; li++) {
+        L = WX_RAIN_L[li];
+        arr = [];
+        var spd = L[6], dep = L[7];
+        for (i = 0; i < L[0]; i++) {
+            len = L[1][0] + (L[1][1] - L[1][0]) * Math.pow(r(), 0.7);
+            var dx0 = r() * (W + 120) - 60;
+            var ry0 = roofAt(dx0);
+            var onRoof = ry0 > 0 && r() < 0.55;          // 屋顶上方那部分雨，落在屋面上
+            arr.push({
+                x: dx0,
+                y: r() * (GY0 + 70),
+                len: len,
+                w: L[2][0] + (L[2][1] - L[2][0]) * r(),
+                a: L[3][0] + (L[3][1] - L[3][0]) * r(),
+                v: len * (spd / 10) * (0.85 + 0.30 * r()),
+                gy: GY0 + (r() - 0.5) * 10 + dep * 1.2,   // 各自的落地面，近的略低
+                onRoof: onRoof,
+                roofY: onRoof ? ry0 + 1.5 : 0,
+                sl: 0.55 + 0.95 * r(),                      // 每颗雨自己的倾角系数
+                jp: r()                                      // 亮度抖动
+            });
+        }
+        WX_RAIN.push(arr);
+    }
+    // 雪：细碎 / 中 / 大 / 散景
+    var SN = [
+        [64, [0.5, 0.9], [15, 24], [0.30, 0.50], [2, 6], 0],
+        [42, [1.1, 1.7], [24, 36], [0.50, 0.72], [4, 10], 0],
+        [15, [1.8, 2.6], [36, 50], [0.70, 0.90], [6, 14], 0],
+        [4, [5.0, 8.0], [10, 18], [0.05, 0.10], [3, 9], 1]
+    ];
+    var rs = mkRnd(23);
+    for (j = 0; j < SN.length; j++) {
+        var S = SN[j], out = [];
+        for (i = 0; i < S[0]; i++) {
+            out.push({
+                x: rs() * W,
+                y: rs() * (SCENE_H + 40),
+                r: S[1][0] + (S[1][1] - S[1][0]) * rs(),
+                v: S[2][0] + (S[2][1] - S[2][0]) * rs(),
+                a: S[3][0] + (S[3][1] - S[3][0]) * rs(),
+                amp: S[4][0] + (S[4][1] - S[4][0]) * rs(),
+                w: 0.25 + 0.37 * rs(),
+                p: rs() * 6.2832,
+                bokeh: S[5]
+            });
+        }
+        WX_SNOW.push(out);
+    }
+}());
+
+// 雨天的落点：积水里溅起的水花、屋面上弹起的水花（都是场景局部坐标，画布 y 要 +SCENE_Y）
+var WX_RIPPLES = [[62, 287], [108, 292], [156, 289], [206, 293], [258, 291], [308, 289], [348, 286]];
+var WX_GROUND = [[70, 286], [118, 290], [166, 288], [214, 292], [262, 290], [310, 288], [346, 285]];
+var WX_ROOF = [[152, 120], [198, 112], [242, 106], [282, 118], [108, 127], [316, 130]];
+
+// 湿地面与屋面上一排会自己闪的小亮点：雨落上去就只是这里亮一下，不做涟漪
+var WX_SPARK = (function () {
+    var arr = [], k, xx, yy;
+    for (k = 0; k < 23; k++) {
+        xx = 26 + k * 14.6;
+        arr.push({
+            x: xx, y: 287.2 + 2.0 * Math.sin(xx / 57) + (k % 2) * 1.4,
+            ph: (k * 0.37) % 1, per: 0.50 + (k % 5) * 0.14,
+            r: 0.95 + (k % 3) * 0.22, roof: 0
+        });
+    }
+    for (k = 0; k < 13; k++) {
+        xx = 78 + k * 21;
+        yy = roofAt(xx);
+        if (yy > 0) arr.push({
+            x: xx, y: yy + 1.3,
+            ph: (k * 0.29 + 0.42) % 1, per: 0.58 + (k % 4) * 0.16,
+            r: 0.95 + (k % 2) * 0.25, roof: 1
+        });
+    }
+    return arr;
+})();
+
+// 画布只有圆和折线、没有 ellipse：椭圆环用 14 段折线拼，视觉上看不出棱角
+function ringPts(cx, cy, rx, ry) {
+    var pts = [], k, an;
+    for (k = 0; k < 14; k++) {
+        an = k / 14 * 6.283185;
+        pts.push([cx + rx * Math.cos(an), cy + ry * Math.sin(an)]);
+    }
+    return pts;
+}
+
+function fxNodes(nodes, fx, t, night) {
+    if (fx !== "rain" && fx !== "snow" && fx !== "sleet") return;
+    var y0 = SCENE_Y, i, li, j, k, p, cyc, o, u, rx, ry, ax, ay, al;
+
+    // ---------------- 雨
+    if (fx === "rain" || fx === "sleet") {
+        var wet = fx === "sleet" ? 0.55 : 1;
+        // 面板实测画布就是 387×300（1:1，和预览同尺寸），不再做任何强度折算
+        var panK = 1;
+        var gust = 0.88 + 0.12 * Math.sin(2 * Math.PI * t / 2.6);      // 阵风：整片雨忽密忽疏
+        var slant = 0.15 + 0.06 * Math.sin(2 * Math.PI * t / 3.1);     // 倾角：另一条周期，和阵风错开
+
+        for (li = 0; li < WX_RAIN_L.length; li++) {
+            var lay = WX_RAIN[li], cfg = WX_RAIN_L[li], dep = cfg[7];
+            var gustL = gust * (1 + 0.05 * (dep - 2));
+            for (i = 0; i < lay.length; i++) {
+                if (fx === "sleet" && dep > 1 && (i % 2)) continue;
+                p = lay[i];
+                var gy = p.onRoof ? p.roofY : p.gy;   // 屋顶上方的雨落在屋面，其余落地
+                var span = gy + 70;
+                var ty = p.y + p.v * t;
+                cyc = Math.floor(ty / span);
+                var head = ty - cyc * span - 70;      // 雨头（下端）
+                var bx = p.x;
+                if (head < -2) continue;              // 还没进场
+                var tailp = head - p.len;
+                if (tailp > gy + 2) continue;         // 整条已经落地
+                var hy = Math.min(head, gy);          // 落地即停，不再穿到地面以下
+                var tyy = Math.max(tailp, -10);
+                if (hy - tyy < 1.0) continue;
+                var dx = slant * p.sl * (hy - tyy);
+                var txx = p.x - dx;
+                // 四个角是 15px 圆角，圆角外是透明底，压到角上的雨丝要丢掉
+                if ((Math.min(bx, txx) < 15 || Math.max(bx, txx) > W - 15) && (hy > SCENE_H - 15 || tyy < 15)) continue;
+                // 每颗雨自己微微闪一下，别像静止的线
+                var af = p.a * gustL * wet * panK * (0.86 + 0.28 * Math.sin(p.jp * 6.2832 + t * 2.4));
+                if (dep >= 2) {
+                    // 上端 45% 更淡更细，做出上淡下浓的拖尾，不是一根棍
+                    var midY = hy - (hy - tyy) * 0.45, midX = bx - dx * 0.45;
+                    nodes.push({
+                        id: "rn" + dep + "-" + i + "-" + cyc,
+                        line: [bx, y0 + hy, midX, y0 + midY],
+                        stroke: a(cfg[4], af), width: p.w, cap: "round"
+                    });
+                    nodes.push({
+                        id: "rt" + dep + "-" + i + "-" + cyc,
+                        line: [midX, y0 + midY, txx, y0 + tyy],
+                        stroke: a(cfg[4], af * 0.42), width: p.w * 0.7, cap: "round"
+                    });
+                } else {
+                    nodes.push({
+                        id: "rn" + dep + "-" + i + "-" + cyc,
+                        line: [bx, y0 + hy, txx, y0 + tyy],
+                        stroke: a(cfg[4], af), width: p.w, cap: "round"
+                    });
+                }
+                if (cfg[5]) nodes.push({
+                    id: "rh" + dep + "-" + i + "-" + cyc,
+                    circle: [bx, y0 + hy, p.w * 0.5], fill: a("#FFFFFF", af * 0.7)
+                });
+            }
+        }
+
+        // 湿地面/屋面上的细小亮点：雨打上去只是一闪而过的白点，不画涟漪也不画水柱
+        for (j = 0; j < WX_SPARK.length; j++) {
+            var sk = WX_SPARK[j];
+            var life = sk.per, uu = (t / life + sk.ph) % 1;
+            if (uu > 0.26) continue;
+            var eu = uu / 0.26, av = Math.sin(Math.PI * eu);
+            var sid = Math.floor(t / life + sk.ph);
+            nodes.push({
+                id: "sq" + j + "-" + sid,
+                circle: [sk.x, y0 + sk.y - 0.9 * eu, sk.r * (1.0 + 0.35 * eu)],
+                fill: a("#F7FCFF", 0.88 * av * panK)
+            });
+            if (sk.roof) nodes.push({
+                id: "sqv" + j + "-" + sid,
+                line: [sk.x, y0 + sk.y, sk.x, y0 + sk.y - 1.9 * av],
+                stroke: a("#F0F8FF", 0.42 * av * panK), width: 0.55, cap: "round"
+            });
+        }
+
+        // 极近处虚焦光斑：面板上会被放大成白团，去掉
+    }
+
+    // ---------------- 雪
+    if (fx === "snow" || fx === "sleet") {
+        var wind = fx === "sleet" ? 1.2 : 3.0;
+        var alK = (fx === "sleet" ? 0.8 : 1) * (night ? 0.55 : 1);   // 夜里的雪片压一压，别太扎眼
+        // 夜里的雪景底图本身偏亮，压一层深蓝把整体亮度收下来，不然夜里白得发假
+        // 雪景底图本身很亮（均值 154），白天也压一层，别白得发飘；夜里压得更重
+        nodes.push({ rect: [0, y0, W, SCENE_H], fill: a("#0A1622", night ? 0.17 : 0.34) });
+        var RS = SCENE_H + 80;
+        for (li = 0; li < WX_SNOW.length; li++) {
+            var fl = WX_SNOW[li];
+            var step = (fx === "sleet" && li > 0) ? 2 : 1;
+            for (i = 0; i < fl.length; i += step) {
+                p = fl[i];
+                var tyS = p.y + p.v * t;
+                cyc = Math.floor(tyS / RS);
+                var py = tyS - cyc * RS - 40;
+                var pxr = p.x + p.amp * Math.sin(p.w * 6.2832 * t / 1.6 + p.p) + wind * t * (1 + li * 0.4);
+                var pxw = Math.floor(pxr / (W + 24));
+                var px = pxr - pxw * (W + 24) - 12;
+                if (py < -2 || py > SCENE_H + 2) continue;
+                if ((px < 15 || px > W - 15) && (py < 15 || py > SCENE_H - 15)) continue;
+                o = a("#F4FAFF", p.a * 0.16 * alK);
+                if (p.bokeh) {
+                    nodes.push({ id: "sw" + li + "-" + i + "-" + cyc + "-" + pxw, circle: [px, y0 + py, p.r], fill: a("#F2F8FF", p.a) });
+                    continue;
+                }
+                // 三层同心圆：外圈 16%、中圈 45%、核心满透明度，边缘才不硬
+                nodes.push({ id: "s" + li + "-" + i + "a-" + cyc + "-" + pxw, circle: [px, y0 + py, p.r * 1.9], fill: o });
+                nodes.push({ id: "s" + li + "-" + i + "b-" + cyc + "-" + pxw, circle: [px, y0 + py, p.r * 1.25], fill: a("#F8FCFF", p.a * 0.45 * alK) });
+                nodes.push({ id: "s" + li + "-" + i + "c-" + cyc + "-" + pxw, circle: [px, y0 + py, p.r * 0.72], fill: a("#FFFFFF", p.a * alK) });
+            }
+        }
+        nodes.push({ rect: [0, y0, W, SCENE_H], fill: a("#AFC8DE", 0.0) });
+    }
+}
+
+function hash2(i) {
+    var x = Math.sin(i * 12.9898) * 43758.5453;
     return x - Math.floor(x);
 }
 
-function fxNodes(nodes, fx, t) {
-    var y0 = SCENE_Y, i;
-    if (fx === "fog") {
-        nodes.push({ rect: [0, y0, W, SCENE_H], fill: "#C6D1DA14" });
-        for (i = 0; i < 4; i++) {
-            var fy = y0 + 46 + i * 58 + Math.sin(t * 0.33 + i) * 4;
-            nodes.push({ rect: [0, fy, W, 34], fill: a("#D2DCE4", 0.07) });
-        }
-        return;
-    }
-    if (fx === "rain" || fx === "sleet") {
-        nodes.push({ rect: [0, y0, W, SCENE_H], fill: "#8FA6B817" });
-        var n1 = fx === "sleet" ? 62 : 112;
-        var slant = 0.22 + 0.09 * Math.sin(t / 2.6);
-        for (i = 0; i < n1; i++) {
-            var v1 = 470 + 280 * hash(i, 11), len = 11 + 15 * hash(i, 12);
-            var yy = ((t * v1 + hash(i, 13) * (SCENE_H + 40)) % (SCENE_H + 40)) - 20;
-            var xx = (hash(i, 14) * W + slant * yy) % W;
-            if (xx < -60) xx += W + 60;
-            if (yy < 2 || yy > SCENE_H) continue;      // 不许漏到页签行和状态行上
+// 场景右上角：天气小图标 + 温度。图标用基本图元画，不额外加贴图
+function wxBadge(nodes, st, sc) {
+    var w = st && st.weather;
+    if (!w || !isFinite(Number(w.temp))) return;
+    var t = Number(w.temp);
+    var txt = (Math.round(t * 10) / 10).toFixed(1).replace(/\.0$/, "") + "°";
+    var bw = 58, bh = 21, bx = W - bw - 9, by = SCENE_Y + 9;
+    var cx = bx + 14, cy = by + bh / 2, c = "#E8F0F8", i, k, an;
+    nodes.push({ rect: [bx, by, bw, bh], r: 10.5, fill: "#0A121AD9", stroke: "#FFFFFF24", width: 1 });
+
+    if (sc.bg === "sunny" && !sc.night) {
+        nodes.push({ circle: [cx, cy, 3.2], fill: a("#FFD479", 0.95) });
+        for (i = 0; i < 8; i++) {
+            an = i * Math.PI / 4;
             nodes.push({
-                line: [xx, y0 + yy, xx - slant * len * 1.6, y0 + yy - len],
-                stroke: a("#C3D8EA", 0.20 + 0.22 * hash(i, 15)), width: 1.1 + 0.5 * hash(i, 16), cap: "round"
+                line: [cx + Math.cos(an) * 4.5, cy + Math.sin(an) * 4.5, cx + Math.cos(an) * 6.1, cy + Math.sin(an) * 6.1],
+                stroke: a("#FFD479", 0.85), width: 1, cap: "round"
             });
         }
-    }
-    if (fx === "snow" || fx === "sleet") {
-        var n2 = fx === "sleet" ? 46 : 140;
-        for (i = 0; i < n2; i++) {
-            var v2 = 26 + 30 * hash(i, 21);
-            var py = ((t * v2 + hash(i, 22) * (SCENE_H + 26)) % (SCENE_H + 26)) - 13;
-            var wob = Math.sin(t * (0.7 + 0.7 * hash(i, 23)) + hash(i, 24) * 6.28) * (3 + 5 * hash(i, 25));
-            var px = hash(i, 26) * W + wob;
-            var r = 0.7 + 1.2 * hash(i, 27);
-            var al = (0.55 + 0.4 * hash(i, 28)) * (fx === "sleet" ? 0.75 : 1);
-            if (py > SCENE_H - 16) al *= clamp((SCENE_H - py) / 16, 0, 1);   // 落地渐隐，不能半空消失
-            if (py < 0 || py > SCENE_H) continue;
-            if (al > 0.02) nodes.push({ circle: [px, y0 + py, r], fill: a("#F4F8FF", al) });
+    } else if (sc.bg === "sunny") {
+        nodes.push({ circle: [cx - 0.8, cy, 4.2], fill: a(c, 0.92) });
+        nodes.push({ circle: [cx + 2.6, cy - 2.0, 3.5], fill: "#0A121A" });   // 咬出月牙
+    } else if (sc.bg === "cloudy") {
+        nodes.push({ circle: [cx - 2.6, cy + 0.8, 2.9], fill: a(c, 0.75) });
+        nodes.push({ circle: [cx + 1.6, cy - 1.0, 3.8], fill: a(c, 0.9) });
+        nodes.push({ rect: [cx - 5.6, cy + 0.2, 11.4, 4.2], r: 2.1, fill: a(c, 0.85) });
+    } else if (sc.bg === "overcast") {
+        nodes.push({ circle: [cx - 3.2, cy - 1.4, 2.9], fill: a(c, 0.62) });
+        nodes.push({ circle: [cx + 0.6, cy - 2.2, 3.4], fill: a(c, 0.72) });
+        nodes.push({ rect: [cx - 5.8, cy - 0.6, 11.4, 4.4], r: 2.2, fill: a(c, 0.88) });
+    } else if (sc.bg === "rain") {
+        nodes.push({ circle: [cx - 1.0, cy - 2.0, 3.6], fill: a(c, 0.85) });
+        nodes.push({ rect: [cx - 5.4, cy - 1.0, 10.4, 3.8], r: 1.9, fill: a(c, 0.85) });
+        for (i = 0; i < 3; i++)
+            nodes.push({ line: [cx - 3.4 + i * 3.2, cy + 3.4, cx - 4.6 + i * 3.2, cy + 6.6], stroke: a("#BBD8F7", 0.9), width: 1, cap: "round" });
+    } else {
+        nodes.push({ circle: [cx - 1.0, cy - 2.0, 3.6], fill: a(c, 0.85) });
+        nodes.push({ rect: [cx - 5.4, cy - 1.0, 10.4, 3.8], r: 1.9, fill: a(c, 0.85) });
+        for (i = 0; i < 3; i++) {
+            var sx2 = cx - 3.4 + i * 3.2, sy2 = cy + 4.5;
+            for (k = 0; k < 3; k++) {
+                an = k * Math.PI / 3;
+                nodes.push({
+                    line: [sx2 - Math.cos(an) * 1.3, sy2 - Math.sin(an) * 1.3, sx2 + Math.cos(an) * 1.3, sy2 + Math.sin(an) * 1.3],
+                    stroke: a("#FFFFFF", 0.9), width: 0.8, cap: "round"
+                });
+            }
         }
     }
+    nodes.push({ text: txt, at: [bx + 27, by + 14.5], size: 9, weight: 700, fill: "#EAF2FA" });
 }
 
 // 罐子：放电按真实 SOC 取档；充电时从当前 SOC 涨到 100% 再退回来，反复
@@ -552,9 +835,9 @@ function jarStep(v) {
 
 function jarFile(soc, charging, t) {
     if (!charging) return jarStep(soc);
-    var lo = Math.round(clamp(soc, 5, 100) / 5) * 5;
+    // 充电时罐子从最底一路涨到满再回落，跟当前 SOC 无关 —— 只看「正在充」这件事
     var ph = (t / 4.2) % 1;
-    return jarStep(lo + (100 - lo) * (1 - Math.abs(2 * ph - 1)));
+    return jarStep(5 + 95 * (1 - Math.abs(2 * ph - 1)));
 }
 
 function homeNodes(nodes, o) {
@@ -564,12 +847,15 @@ function homeNodes(nodes, o) {
 
     // ---- 底图 → 罐子 → 线路 → 天气叠层
     nodes.push({ image: sc.file, rect: [0, SCENE_Y, W, SCENE_H], fit: "cover" });
+    // 底图自己带 15px 圆角（PNG 里裁的 alpha），这里再补一圈极细的高光边，收口更干净
+    nodes.push({ rect: [0.5, SCENE_Y + 0.5, W - 1, SCENE_H - 1], r: 14.5, stroke: "#FFFFFF22", width: 1 });
     nodes.push({
         image: jarFile(o.soc, charging, t),
         rect: [JAR[0], SCENE_Y + JAR[1], JAR[2], JAR[3]], fit: "cover"
     });
     wireNodes(nodes, o, t);
-    fxNodes(nodes, sc.fx, t);
+    fxNodes(nodes, sc.fx, t, sc.night);
+    wxBadge(nodes, o.st, sc);
 
     // ---- 状态一句话
     var sy = SCENE_Y + SCENE_H;
@@ -605,7 +891,7 @@ function homeNodes(nodes, o) {
     }
 
     // ---- 发电量 + 日/月/年
-    var gy = cy + ch + 12;                       // 442
+    var gy = cy + ch + 16;                       // 446：给「日/月/年」和卡片之间留一口气
     nodes.push({ text: "发电量", at: [2, gy], size: 8, fill: MUTED });
     var segs = [["d", "日"], ["m", "月"], ["y", "年"]];
     for (var s = 0; s < segs.length; s++) {
@@ -625,7 +911,7 @@ function homeNodes(nodes, o) {
     nodes.push({ text: o.sub, at: [2, gy + 42], size: 7.2, fill: FAINT, max_width: W - 4 });
 
     // ---- 电费
-    var fy = gy + 54;                            // 496
+    var fy = gy + 50;                            // 496：电费区位置不动，免得整页超高
     nodes.push({ line: [0, fy, W, fy], stroke: GRID, width: 1 });
     var costs = [["今日", o.costDay], ["本月", o.costMonth], ["近 31 天", o.costAll]];
     for (var k = 0; k < costs.length; k++) {
@@ -635,6 +921,30 @@ function homeNodes(nodes, o) {
         nodes.push({ text: money(costs[k][1]), at: [kx + 2, fy + 31], size: 13, weight: 700, fill: INK });
     }
     nodes.push({ text: o.saveText, at: [2, fy + 44], size: 7.2, fill: a("#45D35F", 0.85), max_width: W - 4 });
+
+    // ---- 调试四开关：状态 / 日夜 / 天气 / SOC，点一下往后切，也可以滚轮上下
+    var chipY = VIEW - 26, chipH = 22, chipGap = 4, chipX = 6;
+    var chipW = Math.floor((W - chipX * 2 - chipGap * 3) / 4);
+    var chips = [
+        { id: "sim-f", k: "状态", v: (o.simF > 0 && SIMF[o.simF]) ? SIMF[o.simF].n : "实时", on: o.simF > 0, c: o.color },
+        { id: "sim-d", k: "日夜", v: SIMD[o.simD] || "实时", on: o.simD > 0, c: C_PV },
+        { id: "sim-w", k: "天气", v: SIMW_NAME[o.simW] || "实时", on: o.simW > 0, c: C_PV },
+        { id: "sim-s", k: "SOC", v: (o.simS > 0) ? SIM_SOC[o.simS] + "%" : "实时", on: o.simS > 0, c: C_BATT }
+    ];
+    for (var ci = 0; ci < chips.length; ci++) {
+        var cp = chips[ci], ccx = chipX + ci * (chipW + chipGap);
+        nodes.push({
+            rect: [ccx, chipY, chipW, chipH], r: 8, fill: cp.on ? a(cp.c, 0.13) : "#FFFFFF08",
+            stroke: cp.on ? a(cp.c, 0.55) : "#FFFFFF14", width: 1
+        });
+        nodes.push({ text: cp.k, at: [ccx + 9, chipY + 14], size: 7, fill: FAINT });
+        nodes.push({ text: cp.v, at: [ccx + 33, chipY + 14], size: 9.5, weight: 700, fill: cp.on ? mix(cp.c, INK, 0.5) : INK });
+        nodes.push({ text: "⇅", at: [ccx + chipW - 10, chipY + 14], size: 8.5, align: "right", fill: a(cp.c, cp.on ? 0.85 : 0.5) });
+        nodes.push({
+            id: cp.id, rect: [ccx, chipY, chipW, chipH], r: 8, fill: "#00000000",
+            hit: { action: cp.id }
+        });
+    }
 }
 
 // ---- 图例：照官方「概览」那张能量流，五个部件 + 四种颜色排成一张长方形示意图 ------
@@ -750,15 +1060,76 @@ function legendNodes(nodes) {
     nodes.push({ text: "橙色虚线 = 满充保护点，蓝色虚线 = 欠压保护点", at: [2, 459], size: 6.5, fill: FAINT, max_width: W - 4 });
 }
 
-// SOC 只有模型说了算。BMS 的 batteryPercentage 是电压映射值，
-// 静置回弹、带载压降、低温都会把它抬成假高值，只留作模型完全缺席时的兜底。
+// SOC 只认我们自己模型算的那个读数（socEst.soc），其它来源一律不看。
+// 逆变器自带的那套电压映射值会随静置回弹、带载压降、低温乱跳，不参与任何显示和判断。
 function modelSoc(st) {
     var est = st && st.battery && st.battery.socEst;
     if (est && typeof est.soc === "number" && isFinite(est.soc)) return clamp(est.soc, 0, 100);
-    return clamp(n(st && st.battery && st.battery.soc, 0), 0, 100);
+    return 0;
 }
 
-function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
+// ---- 调试模拟：主页底部三个开关，临时顶掉实时读数，用来核对各种状态下的画法
+// 状态是「必填字段 + 自己算平账」：市电 = 发电 - 负载 + 电池（电池负=充电，市电负=买电）
+var SIMF = [
+    null,
+    { n: "自给", pv: 1.00, load: 0.90, batt: 0, soc: 100 },
+    { n: "直供", pv: 0.95, load: 0.90, batt: 0, soc: 63 },
+    { n: "充电", pv: 2.05, load: 0.85, batt: -1.20, soc: 42 },
+    { n: "光储", pv: 0.60, load: 1.20, batt: 0.60, soc: 55 },
+    { n: "电池", pv: 0, load: 0.90, batt: 0.90, soc: 45 },
+    { n: "低电", pv: 0, load: 0.90, batt: 0.90, soc: 8 },
+    { n: "补电", pv: 0.35, load: 1.40, batt: 0, soc: 55 },
+    { n: "市电", pv: 0, load: 0.80, batt: 0, soc: 70 },
+    { n: "待机", pv: 0, load: 0, batt: 0, soc: 0 }
+];
+var SIMD = ["实时", "白天", "黑夜"];
+var SIMW = [[0, 0], [1, 12], [2, 9], [3, 4], [61, 6], [71, -3]];
+var SIMW_NAME = ["实时", "晴", "多云", "阴", "雨", "雪"];
+// 电池 SOC：0 = 跟桥走实时，其余按 5% 一档硬顶上去（只顶首页，曲线页照旧）
+var SIM_SOC = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100];
+
+function mixObj(o) { var r = {}, k; for (k in (o || {})) r[k] = o[k]; return r; }
+
+function applySim(st, f, d, w, so) {
+    var s = {}, k;
+    for (k in st) s[k] = st[k];
+    var m = (f > 0 && SIMF[f]) ? SIMF[f] : null;
+    if (m) {
+        s.pv = mixObj(st.pv);
+        s.pv.power = m.pv * 1000;
+        s.pv.voltage = m.pv > 0 ? 330 : 0;
+        s.pv.current = m.pv > 0 ? m.pv * 1000 / 330 : 0;
+        s.battery = mixObj(st.battery);
+        s.battery.socEst = mixObj(st.battery && st.battery.socEst);
+        s.battery.powerKw = m.batt;
+        s.battery.socEst.soc = m.soc;
+        s.load = mixObj(st.load);
+        s.load.powerKw = m.load;
+        s.grid = mixObj(st.grid);
+        s.grid.powerKw = m.pv - m.load + m.batt;
+    }
+    if (so > 0) {
+        // SOC 这一档优先级最高：状态档里自带的 soc 也要被它顶掉，方便单独验证某一档电量
+        if (!s.battery) s.battery = mixObj(st.battery);
+        if (!s.battery.socEst) s.battery.socEst = mixObj(st.battery && st.battery.socEst);
+        s.battery.socEst.soc = SIM_SOC[so];
+    }
+    if (d > 0 || w > 0) {
+        s.weather = mixObj(st.weather);
+        if (d > 0) s.weather.day = (d === 1);
+        if (w > 0 && SIMW[w]) { s.weather.code = SIMW[w][0]; s.weather.temp = SIMW[w][1]; }
+    }
+    return s;
+}
+
+function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel, simF, simD, simW, simS) {
+    // 首页永远是实时读数：选过的历史日期只留在曲线页回放，不许跟着回首页，
+    // 否则日期一留就变成「首页一直在演 12-11 那一整天」，看着像数据不刷新。
+    if (sel === "home") dayKey = null;
+    // 调试开关只顶掉首页的实时读数，四个曲线页照旧走桥里的真实数据
+    if (sel === "home" && st && ((simF || 0) > 0 || (simD || 0) > 0 || (simW || 0) > 0 || (simS || 0) > 0)) {
+        st = applySim(st, simF || 0, simD || 0, simW || 0, simS || 0);
+    }
     // 秒级时间戳换算成本地「月-日」，跟历史日归档的 d 字段同一个写法
     // 注意：插件沙箱里的 Date 取本地字段走的是 UTC，必须自己加 +8 再用 getUTC*，
     // 否则 12-11 00:00(+08) 会被算成 12-10（"点今天回 12-10" 就是这么来的）
@@ -779,7 +1150,6 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
         return { height: 96, nodes: nodes };
     }
 
-    var soc = n(st.battery && st.battery.soc, 0);
     // 云端 batteryPercentage 是电压映射值，静置回弹后虚高，压根不能当读数；
     // 一律用桥里那个自学习模型的估算值，模型说 0 就是 0，不再偷偷退回 BMS。
     var est = (st.battery && st.battery.socEst) || null;
@@ -788,6 +1158,8 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
     var socFloor = est ? n(est.floorSoc, 0) : 0;
     var battV = n(st.battery && st.battery.voltage, 0);
     var battKw = deadband(st.battery && st.battery.powerKw);
+    // 模型判 SOC≈0 就是空的：空了不画放电，读数也显示 0.00
+    if (socEst <= 2.05 && battKw > 0) battKw = 0;
     var pvKw = n(st.pv && st.pv.power, 0) / 1000;
     var pvV = n(st.pv && st.pv.voltage, 0);
     var pvA = n(st.pv && st.pv.current, 0);
@@ -932,7 +1304,7 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
             pct: socEst / 100
         },
         {
-            key: "grid", name: "市电", color: C_GRID, series: S.grid, cur: gridKw, text: signed(gridKw),
+            key: "grid", name: "市电", color: C_GRID, series: S.grid, cur: gridKw, text: fmtKw(Math.abs(gridKw)),
             big: Math.abs(gridKw) < 0.005 ? "0.00" : signed(gridKw), unit: "kW", signed: true, symmetric: true,
             sub: gridKw < -0.005 ? "从电网取电" : (gridKw > 0.005 ? "往电网送电" : "不取不送"),
             rows: [["电网电压", gridV.toFixed(0) + " V"], ["电网电流", gridA.toFixed(2) + " A"], ["频率", hz.toFixed(2) + " Hz"]],
@@ -1113,6 +1485,7 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
         var flow = "光伏 " + fmtKw(pvKw) + " → 负载 " + fmtKw(loadKw);
         if (Math.abs(battKw) > 0.02) flow += " · 电池 " + (battKw > 0 ? "放 " : "充 ") + Math.abs(battKw).toFixed(2);
         if (gridKw < -0.02) flow += " · 市电 " + (-gridKw).toFixed(2) + " kW";
+        else if (gridKw > 0.02) flow += " · 余电 " + gridKw.toFixed(2) + " 上网";
 
         // 电费只按「从电网买进来的电」算；自用发电省下的钱单独给一行
         var monthBuyAll = monthBuy2 + dayBuy, allBuyAll = allBuy2 + dayBuy;
@@ -1123,6 +1496,7 @@ function buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel) {
             invT: invT, color: sp.color, label: sp.short, flowText: flow,
             esel: esel, bars: bars, hint: hint, bigLabel: bigLabel, sub: sub,
             price: price,
+            simF: simF || 0, simD: simD || 0, simW: simW || 0, simS: simS || 0,
             costDay: dayBuy * price,
             costMonth: monthBuyAll * price,
             costAll: allBuyAll * price,
@@ -1529,6 +1903,10 @@ function hueHex(h, sat, li) {
 }
 
 // 把实时 state 折算成一路「供电态势」。batt 正=放电、负=充电（直流端），grid 负=买电。
+// 图例「供电状态」九档色（绿 → 红）：常驻小图标和色点都用这套，不再按分数插值
+var SUPPLY_COLORS = { "自给": "#45D35F", "直供": "#49D345", "充电": "#59D345", "光储": "#74D345",
+    "电池": "#A8C445", "低电": "#D3A145", "补电": "#D3A345", "市电": "#D34C45", "待机": "#7C8794" };
+
 function supplyNow(st) {
     var pv = Math.max(0, n(st.pv && st.pv.power, 0) / 1000);
     var load = Math.max(0, n(st.load && st.load.powerKw, 0));
@@ -1536,6 +1914,9 @@ function supplyNow(st) {
     var dc = !!(st.battery && st.battery.source === "dc");
     var batt = dc ? n(st.battery.powerKw, 0) : deadband(load - pv + grid);
     var soc = modelSoc(st);
+    // 我们自己的模型判电池空了（≤2%），就不再认这笔放电：画面上电池停流、只显示 0.00，
+    // 不然会出现「0% 的电池还在放电」这种自相矛盾的画面。
+    if (soc <= 2.05 && batt > 0) batt = 0;
     var buy = Math.max(0, -grid);
     var dis = Math.max(0, batt);
     var charge = Math.max(0, -batt);
@@ -1566,6 +1947,8 @@ function supplyNow(st) {
     else if (text === "电池供电") short = "电池";
     else if (text === "市电补充") short = "补电";
     else if (text === "纯市电") short = "市电";
+    // 电池见底：从「电池」降到「低电」，跟图例九档对齐
+    if (short === "电池" && soc <= 15) short = "低电";
 
     // 几条语义封顶：纯电池供电时颜色由电量决定（10% 就该是橙红，哪怕一点市电都没买）；
     // 满电自给是最优，充电中略低一档，好让两种绿分得开
@@ -1577,10 +1960,8 @@ function supplyNow(st) {
     else if (text === "纯市电") score = Math.min(score, 8);
     score = clamp(score, 0, 100);
 
-    var color;
+    var color = SUPPLY_COLORS[short] || "#8A9099";
     if (stale) color = "#8A9099";
-    else if (text === "待机") color = "#7C8794";
-    else color = hueHex(3 + 1.28 * score, 0.62, 0.55);
 
     return {
         text: text, short: short, color: color, score: Math.round(score),
@@ -1598,7 +1979,7 @@ function ringNodes(cx, cy, m, withText) {
         },
         { circle: [cx, cy, 2.4], fill: m.color, glow: true }
     ];
-    if (withText) nodes.push({ text: m.short, at: [cx + 10.5, cy + 4.2], size: 11, weight: 650, fill: m.color, max_width: 30 });
+    if (withText) nodes.push({ text: m.short, at: [cx + 10.5, cy + 4.2], size: 11, weight: 650, fill: m.color, max_width: 36 });
     return nodes;
 }
 
@@ -1620,7 +2001,7 @@ function pinnedOf(st, input) {
     }
     var m = supplyNow(st);
     var out = {
-        canvas: [{ width: 52, nodes: ringNodes(11, 11, m, true) }]
+        canvas: [{ width: 58, nodes: ringNodes(11, 11, m, true) }]
     };
     if (input && input.supports_pinned_side_canvas === true) {
         out.side_canvas = { width: 30, nodes: ringNodes(15, 11, m, false) };
@@ -1635,7 +2016,7 @@ var LAST_STATE = null;
 var SET = {};
 
 // 悬停竖线超过这个时长没收到新的指针位置，就当作鼠标已经离开（宿主那边的收起动作偶尔会丢）
-var PROBE_TTL = 3500;
+var PROBE_TTL = 60000;
 
 function probeOf(storage) {
     if (!storage || typeof storage.probe !== "number") return null;
@@ -1655,16 +2036,22 @@ function refresh(input) {
     var pkM = (input.storage && input.storage.pkM) || 0;
     var pkD = (input.storage && input.storage.pkD) || 0;
     var esel = (input.storage && input.storage.esel) || "d";
+    var simF = n(input.storage && input.storage.simF, 0);
+    var simD = n(input.storage && input.storage.simD, 0);
+    var simW = n(input.storage && input.storage.simW, 0);
+    var simS = n(input.storage && input.storage.simS, 0);
     return {
         status: summaryText(st || LAST_STATE),
-        canvas: buildCanvas(st || LAST_STATE, sel, probe, dayKey, dOpen, pkM, pkD, esel),
+        canvas: buildCanvas(st || LAST_STATE, sel, probe, dayKey, dOpen, pkM, pkD, esel, simF, simD, simW, simS),
         pinned: pinnedOf(st || LAST_STATE, input),
         storage: {
             sel: sel, day: dayKey, dOpen: dOpen ? 1 : 0, pkM: pkM, pkD: pkD, esel: esel,
+            simF: simF, simD: simD, simW: simW, simS: simS,
             wheelN: (input.storage && input.storage.wheelN) || 0,
             wheelAt: (input.storage && input.storage.wheelAt) || 0,
             probe: probe,
-            probeAt: probe === null ? 0 : (input.storage && input.storage.probeAt) || 0
+            probeAt: probe === null ? 0 : (input.storage && input.storage.probeAt) || 0,
+            bld: "b15b-v3fx"      // 部署探针：宿主真跑到这份源码就会把它写回记录
         }
     };
 }
@@ -1690,6 +2077,10 @@ function action(input) {
     var pkM = (input.storage && input.storage.pkM) || 0;
     var pkD = (input.storage && input.storage.pkD) || 0;
     var esel = (input.storage && input.storage.esel) || "d";
+    var simF = n(input.storage && input.storage.simF, 0);
+    var simD = n(input.storage && input.storage.simD, 0);
+    var simW = n(input.storage && input.storage.simW, 0);
+    var simS = n(input.storage && input.storage.simS, 0);
     var id = (input.action && input.action.id) || "";
     var all = allDaysOf(st);
 
@@ -1740,31 +2131,40 @@ function action(input) {
     var lastWheel = (input.storage && input.storage.wheelAt) || 0;
     if (wi > 0) {
         var base = id.slice(0, wi);
-        // 滚筒没展开时的滚轮一律不认：手一抖从面板上划过，日期就偷偷换了
-        if (base.indexOf("probe") === 0 || !dOpen) {
+        var stepW = Number(id.slice(wi + 2)) || 0;
+        var wdir = stepW > 0 ? 1 : -1;
+        if (base.indexOf("sim-") === 0) {
+            // 三个调试开关也吃滚轮：往下滚进一档、往上滚退一档（点一下等于进一档）
+            if (base === "sim-f") simF = (simF + wdir + SIMF.length) % SIMF.length;
+            else if (base === "sim-d") simD = (simD + wdir + SIMD.length) % SIMD.length;
+            else if (base === "sim-w") simW = (simW + wdir + SIMW_NAME.length) % SIMW_NAME.length;
+            else simS = (simS + wdir + SIM_SOC.length) % SIM_SOC.length;
+        } else if (base.indexOf("probe") === 0 || !dOpen) {
+            // 滚筒没展开时的滚轮一律不认：手一抖从面板上划过，日期就偷偷换了
             return {
                 status: summaryText(st),
-                canvas: buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel),
+                canvas: buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel, simF, simD, simW, simS),
                 storage: {
                     sel: sel, day: dayKey, dOpen: dOpen ? 1 : 0, pkM: pkM, pkD: pkD, esel: esel,
+                    simF: simF, simD: simD, simW: simW, simS: simS,
                     wheelN: 0, wheelAt: 0, probe: probe, probeAt: probeAt
                 }
             };
+        } else {
+            var nowW = Date.now();
+            streak = (nowW - lastWheel < 170) ? streak + 1 : 1;
+            lastWheel = nowW;
+            var mul = streak >= 7 ? 3 : (streak >= 4 ? 2 : 1);
+            for (var sw = 0; sw < mul; sw++) {
+                if (base.indexOf("pk-m") === 0) stepMonth(stepW);
+                else if (base.indexOf("pk-d") === 0) stepDayInMonth(stepW);
+                else if (base.indexOf("pk-y") === 0) { /* 目前只有一年 */ }
+                else stepDay(stepW);
+            }
+            dOpen = 1;
+            probe = null;
+            probeAt = 0;
         }
-        var stepW = Number(id.slice(wi + 2)) || 0;
-        var nowW = Date.now();
-        streak = (nowW - lastWheel < 170) ? streak + 1 : 1;
-        lastWheel = nowW;
-        var mul = streak >= 7 ? 3 : (streak >= 4 ? 2 : 1);
-        for (var sw = 0; sw < mul; sw++) {
-            if (base.indexOf("pk-m") === 0) stepMonth(stepW);
-            else if (base.indexOf("pk-d") === 0) stepDayInMonth(stepW);
-            else if (base.indexOf("pk-y") === 0) { /* 目前只有一年 */ }
-            else stepDay(stepW);
-        }
-        dOpen = 1;
-        probe = null;
-        probeAt = 0;
     } else if (id === "dopen") {
         dOpen = !dOpen;
     } else if (id === "dclose") {
@@ -1811,12 +2211,21 @@ function action(input) {
         var t2 = at >= 0 ? Number(id.slice(at + 1)) : NaN;
         probe = (at >= 0 && isFinite(t2) && t2 >= 0) ? clamp(t2, 0, 1) : null;
         probeAt = probe === null ? 0 : Date.now();
+    } else if (id.indexOf("sim-f") === 0) {
+        simF = (simF + 1) % SIMF.length;          // 循环切：实时 → 直供 → 充电 … → 待机 → 实时
+    } else if (id.indexOf("sim-d") === 0) {
+        simD = (simD + 1) % SIMD.length;
+    } else if (id.indexOf("sim-w") === 0) {
+        simW = (simW + 1) % SIMW_NAME.length;
+    } else if (id.indexOf("sim-s") === 0) {
+        simS = (simS + 1) % SIM_SOC.length;       // 0 → 5% → 10% … → 100% → 回到实时
     }
     return {
         status: summaryText(st),
-        canvas: buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel),
+        canvas: buildCanvas(st, sel, probe, dayKey, dOpen, pkM, pkD, esel, simF, simD, simW, simS),
         storage: {
             sel: sel, day: dayKey, dOpen: dOpen ? 1 : 0, pkM: pkM, pkD: pkD, esel: esel,
+            simF: simF, simD: simD, simW: simW, simS: simS,
             wheelN: streak, wheelAt: lastWheel,
             probe: probe, probeAt: probeAt
         }
