@@ -6,7 +6,7 @@ fn canvas_output_uses_a_larger_limit_only_when_present() {
     let canvas = json!({"height": 40, "nodes": []});
     assert!(script_settings::split_output(&output(Value::Null, 20 * 1024)).is_err());
     assert!(script_settings::split_output(&output(canvas.clone(), 20 * 1024)).is_ok());
-    assert!(script_settings::split_output(&output(canvas, 64 * 1024)).is_err());
+    assert!(script_settings::split_output(&output(canvas, 1024 * 1024)).is_err());
 }
 
 #[test]

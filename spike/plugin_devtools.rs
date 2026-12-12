@@ -281,12 +281,14 @@ pub(super) fn run_script(
     use rquickjs::{function::Rest, Coerced, Context, Error, FromJs, Function, Object, Runtime};
 
     let runtime = Runtime::new()?;
-    runtime.set_memory_limit(4 * 1024 * 1024);
-    runtime.set_max_stack_size(128 * 1024);
+    // 内存与运行时长都摆宽：天气粒子这类脚本一次要算几百个图元，
+    // 4MB / 30ms 的旧额度会把它判成超时（面板显示计算失败或画面有误）。
+    runtime.set_memory_limit(64 * 1024 * 1024);
+    runtime.set_max_stack_size(1024 * 1024);
     let ctx = Context::full(&runtime)?;
     let captured = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&captured);
-    let end = Instant::now() + Duration::from_millis(30);
+    let end = Instant::now() + Duration::from_millis(300);
     let timed_out = Rc::new(Cell::new(false));
     let interrupted = Rc::clone(&timed_out);
     runtime.set_interrupt_handler(Some(Box::new(move || {

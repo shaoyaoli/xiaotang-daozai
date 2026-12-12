@@ -8,11 +8,14 @@ mod path;
 use live::{Animation, Binding, Burst, Hit, Hover, Loop, Scroll, Tip};
 pub(crate) use path::{parse as parse_path, PathCommand};
 
-const MAX_NODES: usize = 30000;
-const MAX_DEPTH: usize = 24;
-const MAX_PATH_COMMANDS: usize = 120000;
-const MAX_TEXT: usize = 100000;
-const COORD_LIMIT: f32 = 20000.0;
+// 额度整体放大 5 倍：天气特效、粒子这类画面本来就要几百上千个图元，
+// 原来的额度在复杂天气下会直接判「画面有误」。放宽后由绘制预算兜底，
+// 不再因为图元多就把整页判死。
+const MAX_NODES: usize = 150000;
+const MAX_DEPTH: usize = 48;
+const MAX_PATH_COMMANDS: usize = 600000;
+const MAX_TEXT: usize = 500000;
+const COORD_LIMIT: f32 = 100000.0;
 
 pub(crate) type Point = [Num; 2];
 pub(crate) type Bounds = [Num; 4];

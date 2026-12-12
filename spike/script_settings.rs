@@ -195,9 +195,12 @@ pub(super) fn valid_storage(storage: &Value) -> bool {
 
 pub(super) fn split_output(raw: &str) -> Result<(Value, Value)> {
     const OUTPUT_LIMIT: usize = 16 * 1024;
-    const CANVAS_OUTPUT_LIMIT: usize = 64 * 1024;
+    // 画布给到 1 MiB：天气特效这类场景光雨丝、水花、涟漪就几百个图元，
+    // 序列化后轻易超过 64 KiB。旧上限会把整页判成「插件画面有误」，
+    // 表现就是切到雨天整块面板报错、其它天气正常。
+    const CANVAS_OUTPUT_LIMIT: usize = 1024 * 1024;
     if raw.len() > CANVAS_OUTPUT_LIMIT + STORAGE_LIMIT + 16 {
-        return Err(fail("插件输出或私有存储超过大小限制（画布 64 KiB / 私有存储 256 KiB）"));
+        return Err(fail("插件输出或私有存储超过大小限制（画布 1 MiB / 私有存储 256 KiB）"));
     }
     let mut output: Value = serde_json::from_str(raw)?;
     let storage = output
@@ -211,7 +214,7 @@ pub(super) fn split_output(raw: &str) -> Result<(Value, Value)> {
     let canvas = !output["canvas"].is_null() || !output["pinned"]["canvas"].is_null();
     let limit = if canvas { CANVAS_OUTPUT_LIMIT } else { OUTPUT_LIMIT };
     if serde_json::to_vec(&output)?.len() > limit {
-        return Err(fail(if canvas { "插件画面有误：插件输出超过 64 KiB" } else { "插件输出超过 16 KiB" }));
+        return Err(fail(if canvas { "插件画面有误：插件输出超过 1 MiB" } else { "插件输出超过 16 KiB" }));
     }
     Ok((output, storage))
 }

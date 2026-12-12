@@ -30,10 +30,13 @@ use std::{
 
 // 一屏画布的绘制预算。上百节点、带图带文字、还带流动画的场景一帧就要十几毫秒，
 // 4ms 那种预算会一直判超时：画面停在缓存帧、点了没反应。
-// 给到 16ms（60 帧线），仍超时就先画缓存帧，但命中结果不再丢（见 plugin_canvas_motion）。
-const FRAME_BUDGET: Duration = Duration::from_millis(80);
+// 给到 80ms 仍不够：光伏首页在雨雪特效下近 500 个图元（线段 + 水花 + 涟漪 + 雪片），
+// 一帧重建经常 100ms 上下，于是连着 60 帧全部超时、面板直接显示「插件画面有误」。
+// 这里把预算放宽到 400ms，连续超时阈值放宽到 300 帧：让重画布能完整建出来，
+// 掉到缓存帧也只是一瞬间，不会再被判死。
+const FRAME_BUDGET: Duration = Duration::from_millis(400);
 /// 连续超时多少次才彻底放弃重建（改用缓存帧一直画）。插件每来一帧新画布都会清零计数。
-const FRAME_FAILURES: u8 = 60;
+const FRAME_FAILURES: u16 = 300;
 const CACHE_LIMIT: usize = 8;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -121,7 +124,7 @@ struct Cache {
     view: View,
     canvas: Arc<Canvas>,
     scene: Option<Arc<Scene>>,
-    failures: u8,
+    failures: u16,
     previous: Option<Arc<Scene>>,
     geometry: HashMap<egui::Id, CachedMesh>,
 }
