@@ -1502,7 +1502,8 @@ impl Package {
 }
 
 // 后台先写好临时快照。只有界面仍接受这次结果，才替换正式记录。
-struct Staged(PathBuf);
+// 第二个字段为真时，这份快照只是私有存储，落到旁挂文件，不动带底图的整包记录。
+struct Staged(PathBuf, bool);
 impl Drop for Staged {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
@@ -1795,6 +1796,18 @@ impl LocalPlugins {
                     s.invalid.insert(id.into());
                 }
             }
+            // 私有存储写在旁挂文件里（见 storage_path），启动时盖回记录上。
+            let ids: Vec<String> = s.records.keys().cloned().collect();
+            for id in ids {
+                let Ok(text) = fs::read_to_string(s.storage_path(&id)) else { continue };
+                let Ok(storage) = serde_json::from_str::<Value>(&text) else { continue };
+                if !script_settings::valid_storage(&storage) {
+                    continue;
+                }
+                if let Some(record) = s.records.get_mut(&id) {
+                    record.storage = storage;
+                }
+            }
             Ok(())
         })();
         if let Err(e) = read {
@@ -1831,6 +1844,11 @@ impl LocalPlugins {
     fn path(&self, id: &str) -> PathBuf {
         self.dir.join(format!("local-{id}.json"))
     }
+    /// 私有存储的旁挂文件。记录里压着几十 MB 的底图 base64，滑块挪一格就重写整包，
+    /// 那点写盘时间会把每一帧都顶慢；存储单独写只有几百字节。
+    fn storage_path(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("local-{id}.storage"))
+    }
     fn put(&mut self, id: &str, r: Record) -> Result<()> {
         if r.enabled && r.package.as_ref().is_some_and(|p| p.manifest.is_mail_view())
             && self.records.iter().any(|(other, record)| other != id && record.enabled
@@ -1861,6 +1879,8 @@ impl LocalPlugins {
             if pin_on_install { self.set_pinned(id, false)?; }
             return Err(error.into());
         }
+        // 整包记录已经带上了最新存储，旁挂文件清掉，免得启动时用旧值盖回来。
+        let _ = fs::remove_file(self.storage_path(id));
         self.records.insert(id.into(), r);
         self.restore_pins();
         if shortcuts_changed {
@@ -2357,6 +2377,7 @@ impl LocalPlugins {
         } else {
             self.forget_appearance(id)?;
             fs::remove_file(self.path(id))?;
+            let _ = fs::remove_file(self.storage_path(id));
             self.records.remove(id);
             if r.is_page_shortcuts() {
                 self.refresh_page_shortcuts();
@@ -2382,6 +2403,7 @@ impl LocalPlugins {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
+        let _ = fs::remove_file(self.storage_path(id));
         self.invalid.remove(id);
         Ok(())
     }
@@ -2562,7 +2584,12 @@ impl LocalPlugins {
                         return Ok(None);
                     };
                     if let Some(staged) = staged {
-                        crate::model::replace_file(&staged.0, &self.path(&id))
+                        let target = if staged.1 {
+                            self.storage_path(&id)
+                        } else {
+                            self.path(&id)
+                        };
+                        crate::model::replace_file(&staged.0, &target)
                             .map_err(|e| e.to_string())?;
                         self.records.get_mut(&id).unwrap().storage = std::mem::take(&mut output.storage);
                     }
@@ -2775,9 +2802,11 @@ impl LocalPlugins {
             }
             static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let seq = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let stage = self
-                .path(&id)
-                .with_extension(format!("{}-{seq}.pending", std::process::id()));
+            // 私有存储的快照文件名：只放 storage，不带底图
+            let stage = self.storage_path(&id).with_extension(format!(
+                "{}-{seq}.storage.tmp",
+                std::process::id()
+            ));
             let cancelled = Arc::new(AtomicBool::new(false));
             let worker_cancelled = Arc::clone(&cancelled);
             #[cfg(windows)]
@@ -2913,9 +2942,10 @@ impl LocalPlugins {
                 }
                 let staged = if r.storage != output.storage {
                     r.storage = output.storage.clone();
-                    let data = serde_json::to_vec(&r).map_err(|e| e.to_string())?;
+                    // 只写私有存储的旁挂文件：整包记录带着几十 MB 底图，逐帧重写会把画面拖慢。
+                    let data = serde_json::to_vec(&r.storage).map_err(|e| e.to_string())?;
                     crate::model::atomic_write(&stage, &data).map_err(|e| e.to_string())?;
-                    Some(Staged(stage))
+                    Some(Staged(stage, true))
                 } else {
                     None
                 };
