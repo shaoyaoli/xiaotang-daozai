@@ -1784,7 +1784,7 @@ impl LocalPlugins {
                     .ok()
                     .and_then(|v| {
                         let record = serde_json::from_str::<Record>(&v).ok()?;
-                        (v.len() <= 4 * 1024 * 1024 || record.package.as_ref().is_some_and(|package| {
+                        (v.len() <= font_assets::SNAPSHOT_LIMIT as usize || record.package.as_ref().is_some_and(|package| {
                             package.manifest.has_capability("appearance.font")
                         })).then_some(record)
                     });
