@@ -7,7 +7,7 @@
     "background": "#E8A33D"
   },
   "author": "31412",
-  "version": "1.0.0",
+  "version": "1.2.1",
   "api": 1,
   "runtime": "js",
   "entry": "main.js",
